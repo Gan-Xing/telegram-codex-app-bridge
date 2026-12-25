@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import process from 'node:process';
 import { spawnSync } from 'node:child_process';
-import { loadConfig, loadEnvFile, resolveBridgeRuntimePaths } from './config.js';
+import { configuredCliBin, loadConfig, loadEnvFile, resolveBridgeRuntimePaths } from './config.js';
 import { createEngineProvider } from './engine/factory.js';
 import { Logger } from './logger.js';
 import { BridgeStore } from './store/database.js';
@@ -28,61 +28,30 @@ async function main(): Promise<void> {
 
   if (command === 'doctor') {
     const configuredEngine = resolveBridgeRuntimePaths().bridgeEngine;
-    const configuredCodexBin = process.env.CODEX_CLI_BIN;
-    const configuredGeminiBin = process.env.GEMINI_CLI_BIN;
-    const configuredClaudeBin = process.env.CLAUDE_CLI_BIN;
-    const configuredOpenCodeBin = process.env.OPENCODE_CLI_BIN;
+    const cliBin = configuredCliBin(configuredEngine);
+    const cliAvailable = hasConfiguredCliBin(cliBin);
     const platform = detectPlatformCapabilities();
-    const desktopOpen = getDesktopOpenSupport();
+    const desktopOpen = configuredEngine === 'codex' ? getDesktopOpenSupport() : null;
     const checks = [
       { name: `bridge engine configured: ${configuredEngine}`, ok: true, required: false },
-      {
-        name: configuredEngine === 'codex'
-          ? 'codex engine runtime available'
-          : configuredEngine === 'gemini'
-            ? 'gemini engine runtime available'
-            : configuredEngine === 'claude'
-              ? 'claude engine runtime available'
-              : 'opencode engine runtime available',
-        ok: true,
-        required: true,
-      },
       { name: 'node >= 24', ok: Number(process.versions.node.split('.')[0]) >= 24, required: true },
-      {
-        name: 'codex cli available',
-        ok: configuredEngine !== 'codex' || hasConfiguredCliBin(configuredCodexBin) || hasCommand('codex'),
-        required: configuredEngine === 'codex',
-      },
-      {
-        name: 'gemini cli available',
-        ok: configuredEngine !== 'gemini' || hasConfiguredCliBin(configuredGeminiBin) || hasCommand('gemini'),
-        required: configuredEngine === 'gemini',
-      },
-      {
-        name: 'claude cli available',
-        ok: configuredEngine !== 'claude' || hasConfiguredCliBin(configuredClaudeBin) || hasCommand('claude'),
-        required: configuredEngine === 'claude',
-      },
-      {
-        name: 'opencode cli available',
-        ok: configuredEngine !== 'opencode' || hasConfiguredCliBin(configuredOpenCodeBin) || hasCommand('opencode'),
-        required: configuredEngine === 'opencode',
-      },
-      {
+      { name: `${configuredEngine} cli available`, ok: cliAvailable, required: true },
+      { name: `${configuredEngine} engine runtime available`, ok: cliAvailable && hasRuntime(cliBin, ['--version']), required: true },
+      ...(configuredEngine === 'codex' ? [{
         name: 'codex app-server available',
-        ok: configuredEngine !== 'codex' || hasCodexAppServer(configuredCodexBin),
-        required: configuredEngine === 'codex',
-      },
-      { name: 'telegram bot token configured', ok: Boolean(process.env.TG_BOT_TOKEN), required: true },
-      { name: 'telegram allowed user configured', ok: Boolean(process.env.TG_ALLOWED_USER_ID), required: true },
+        ok: cliAvailable && hasRuntime(cliBin, ['app-server', '--help']),
+        required: true,
+      }] : []),
+      { name: 'telegram bot token configured', ok: Boolean(process.env.TG_BOT_TOKEN?.trim()), required: true },
+      { name: 'telegram allowed user configured', ok: Boolean(process.env.TG_ALLOWED_USER_ID?.trim()), required: true },
       { name: `platform detected: ${platform.os}, service manager: ${platform.serviceManager}`, ok: true, required: false },
-      {
+      ...(desktopOpen ? [{
         name: desktopOpen.available
           ? `desktop open available via ${desktopOpen.command}`
           : `desktop open unavailable: ${desktopOpen.reason}`,
         ok: desktopOpen.available,
         required: false,
-      },
+      }] : []),
     ];
     let failed = false;
     for (const check of checks) {
@@ -92,7 +61,8 @@ async function main(): Promise<void> {
     }
     try {
       const cwd = process.env.DEFAULT_CWD || process.cwd();
-      fs.accessSync(cwd);
+      if (!fs.statSync(cwd).isDirectory()) throw new Error('Not a directory');
+      fs.accessSync(cwd, executableAccessMode());
       console.log(`[OK] default cwd exists: ${cwd}`);
     } catch {
       const cwd = process.env.DEFAULT_CWD || process.cwd();
@@ -191,9 +161,10 @@ function hasCommand(commandName: string): boolean {
   }
 }
 
-function hasConfiguredCliBin(binPath: string | undefined): boolean {
-  if (!binPath || !binPath.trim()) return false;
+function hasConfiguredCliBin(binPath: string): boolean {
+  if (!/[\\/]/.test(binPath)) return hasCommand(binPath);
   try {
+    if (!fs.statSync(binPath).isFile()) return false;
     fs.accessSync(binPath, executableAccessMode());
     return true;
   } catch {
@@ -205,19 +176,9 @@ function executableAccessMode(): number {
   return process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK;
 }
 
-function hasCodexAppServer(configuredCodexBin: string | undefined): boolean {
-  if (configuredCodexBin && hasConfiguredCliBin(configuredCodexBin)) {
-    try {
-      const result = spawnCommandSync(configuredCodexBin, ['app-server', '--help'], { stdio: 'ignore' });
-      return result.status === 0;
-    } catch {
-      return false;
-    }
-  }
-
-  if (!hasCommand('codex')) return false;
+function hasRuntime(cliBin: string, args: string[]): boolean {
   try {
-    const result = spawnCommandSync('codex', ['app-server', '--help'], { stdio: 'ignore' });
+    const result = spawnCommandSync(cliBin, args, { stdio: 'ignore', timeout: 10_000 });
     return result.status === 0;
   } catch {
     return false;

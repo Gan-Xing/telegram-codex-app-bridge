@@ -78,27 +78,39 @@ export interface AppConfig {
   lockPath: string;
 }
 
-export function loadConfig(): AppConfig {
-  const envFile = loadEnvFile();
-  const platform = detectPlatformCapabilities();
-  const runtimePaths = resolveBridgeRuntimePaths();
-  const requestedDefaultProviderId = optional('CODEX_DEFAULT_PROVIDER_PROFILE_ID');
-  const codexProviderProfiles = loadCodexProviderProfiles({
-    codexRealBin: process.env.CODEX_REAL_BIN || resolveCommand('codex') || 'codex',
-    codexProxyBin: process.env.CODEX_CLI_BIN || resolveCommand('codex') || 'codex',
+/** Read the same profile order and binaries for doctor and serve, without creating runtime files. */
+function configuredCodexProfiles(): CodexProviderProfileConfig[] {
+  const defaultProviderId = optional('CODEX_DEFAULT_PROVIDER_PROFILE_ID')?.toLowerCase() ?? null;
+  const configured = optional('CODEX_CLI_BIN');
+  // In a single-engine setup CODEX_CLI_BIN points to the CLI itself. With
+  // a proxy it can be a wrapper; never use a known wrapper for native login.
+  const hasProxyConfig = defaultProviderId === 'cliproxyminimax'
+    || /codex-via-cliproxy\.sh$/i.test(configured ?? '')
+    || [
+      'CODEX_PROVIDER_ID', 'CODEX_PROVIDER_NAME', 'CODEX_PROVIDER_BASE_URL',
+      'CODEX_PROVIDER_DEFAULT_MODEL', 'CODEX_PROVIDER_ENV_KEY', 'CODEX_MODEL_CATALOG_PATH',
+    ].some(key => optional(key));
+  const native = optional('CODEX_REAL_BIN') ?? (hasProxyConfig ? null : configured) ?? resolveCommand('codex') ?? 'codex';
+  return loadCodexProviderProfiles({
+    codexRealBin: native,
+    codexProxyBin: configured ?? native,
     codexProxyModelCatalogPath: optional('CODEX_MODEL_CATALOG_PATH'),
     codexProxyDefaultModel: optional('CODEX_PROVIDER_DEFAULT_MODEL') ?? 'MiniMax-M2.7',
     codexProxyDisplayName: optional('CODEX_PROVIDER_NAME') ?? 'CLIProxyAPI MiniMax',
     codexProxyProviderLabel: optional('CODEX_PROVIDER_ID') ?? 'cliproxyminimax',
     codexProxyBaseUrl: optional('CODEX_PROVIDER_BASE_URL'),
-    defaultProviderId: requestedDefaultProviderId,
+    defaultProviderId,
   });
-  const codexDefaultProviderProfileId = codexProviderProfiles.some((profile) => profile.id === (requestedDefaultProviderId ?? ''))
-    ? String(requestedDefaultProviderId!)
-    : codexProviderProfiles[0]?.id ?? 'openai-native';
-  const defaultCodexProfile = codexProviderProfiles.find((profile) => profile.id === codexDefaultProviderProfileId)
-    ?? codexProviderProfiles[0]
-    ?? null;
+}
+
+export function loadConfig(): AppConfig {
+  const envFile = loadEnvFile();
+  const platform = detectPlatformCapabilities();
+  const runtimePaths = resolveBridgeRuntimePaths();
+  const isCodex = runtimePaths.bridgeEngine === 'codex';
+  const codexProviderProfiles = configuredCodexProfiles();
+  const defaultCodexProfile = codexProviderProfiles[0]!;
+  const codexDefaultProviderProfileId = defaultCodexProfile.id;
   const config: AppConfig = {
     envFile,
     platform,
@@ -109,14 +121,14 @@ export function loadConfig(): AppConfig {
     tgAllowedUserId: required('TG_ALLOWED_USER_ID'),
     tgAllowedChatId: optional('TG_ALLOWED_CHAT_ID'),
     tgAllowedTopicId: nullableIntEnv('TG_ALLOWED_TOPIC_ID'),
-    codexCliBin: defaultCodexProfile?.cliBin ?? (process.env.CODEX_CLI_BIN || resolveCommand('codex') || 'codex'),
-    codexModelCatalogPath: defaultCodexProfile?.modelCatalogPath ?? optional('CODEX_MODEL_CATALOG_PATH'),
-    codexModelCatalog: defaultCodexProfile?.modelCatalog ?? loadCodexModelCatalog(optional('CODEX_MODEL_CATALOG_PATH')),
+    codexCliBin: defaultCodexProfile.cliBin,
+    codexModelCatalogPath: defaultCodexProfile.modelCatalogPath,
+    codexModelCatalog: defaultCodexProfile.modelCatalog,
     codexProviderProfiles,
     codexDefaultProviderProfileId,
-    geminiCliBin: process.env.GEMINI_CLI_BIN || resolveCommand('gemini') || 'gemini',
-    claudeCliBin: process.env.CLAUDE_CLI_BIN || resolveCommand('claude') || 'claude',
-    opencodeCliBin: process.env.OPENCODE_CLI_BIN || resolveCommand('opencode') || 'opencode',
+    geminiCliBin: configuredCliBin('gemini'),
+    claudeCliBin: configuredCliBin('claude'),
+    opencodeCliBin: configuredCliBin('opencode'),
     geminiDefaultModel: optional('GEMINI_DEFAULT_MODEL'),
     geminiModelAllowlist: listEnv('GEMINI_MODEL_ALLOWLIST'),
     geminiIncludeDirectories: listEnv('GEMINI_INCLUDE_DIRECTORIES'),
@@ -131,10 +143,10 @@ export function loadConfig(): AppConfig {
     opencodeDefaultAgent: optional('OPENCODE_DEFAULT_AGENT'),
     opencodeServerHostname: optional('OPENCODE_SERVER_HOSTNAME') ?? '127.0.0.1',
     opencodeServerPort: nullableIntEnv('OPENCODE_SERVER_PORT'),
-    codexAppAutolaunch: boolEnv('CODEX_APP_AUTOLAUNCH', platform.os === 'darwin'),
+    codexAppAutolaunch: isCodex && boolEnv('CODEX_APP_AUTOLAUNCH', platform.os === 'darwin'),
     codexAppLaunchCmd: process.env.CODEX_APP_LAUNCH_CMD || '',
-    codexAppSyncOnOpen: boolEnv('CODEX_APP_SYNC_ON_OPEN', true),
-    codexAppSyncOnTurnComplete: boolEnv('CODEX_APP_SYNC_ON_TURN_COMPLETE', false),
+    codexAppSyncOnOpen: isCodex && boolEnv('CODEX_APP_SYNC_ON_OPEN', true),
+    codexAppSyncOnTurnComplete: isCodex && boolEnv('CODEX_APP_SYNC_ON_TURN_COMPLETE', false),
     storePath: runtimePaths.storePath,
     logLevel: parseLogLevel(process.env.LOG_LEVEL || 'info'),
     defaultCwd: process.env.DEFAULT_CWD || process.cwd(),
@@ -484,6 +496,11 @@ function sanitizeInstanceId(rawValue: string | null | undefined): string | null 
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
   return sanitized || null;
+}
+
+export function configuredCliBin(engine: BridgeEngineValue): string {
+  if (engine === 'codex') return configuredCodexProfiles()[0]!.cliBin;
+  return optional(engine.toUpperCase() + '_CLI_BIN') ?? resolveCommand(engine) ?? engine;
 }
 
 function resolveCommand(commandName: string): string | null {

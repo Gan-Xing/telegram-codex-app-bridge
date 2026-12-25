@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  configuredCliBin,
   getDefaultLockPath,
   getDefaultLogPath,
   getDefaultStatusPath,
@@ -82,8 +83,58 @@ test('resolveBridgeRuntimePaths derives a dedicated instance home for opencode b
   assert.equal(paths.storePath, path.join(expectedHome, 'data', 'bridge.sqlite'));
 });
 
-test('loadConfig reads bridge runtime settings from ENV_FILE', () => {
+test('Codex uses a standalone binary but keeps native and proxy commands separate', () => {
+  withPatchedEnv({
+    CODEX_REAL_BIN: undefined,
+    CODEX_CLI_BIN: 'standalone-codex',
+    CODEX_DEFAULT_PROVIDER_PROFILE_ID: undefined,
+    CODEX_MODEL_CATALOG_PATH: undefined,
+    CODEX_PROVIDER_BASE_URL: undefined,
+    CODEX_PROVIDER_ID: undefined,
+    CODEX_PROVIDER_NAME: undefined,
+    CODEX_PROVIDER_DEFAULT_MODEL: undefined,
+    CODEX_PROVIDER_ENV_KEY: undefined,
+  }, () => {
+    assert.equal(configuredCliBin('codex'), 'standalone-codex');
+    process.env.CODEX_PROVIDER_ENV_KEY = 'PROXY_KEY';
+    assert.notEqual(configuredCliBin('codex'), process.env.CODEX_CLI_BIN);
+    delete process.env.CODEX_PROVIDER_ENV_KEY;
+    process.env.CODEX_CLI_BIN = '/scripts/codex-via-cliproxy.sh';
+    assert.notEqual(configuredCliBin('codex'), process.env.CODEX_CLI_BIN);
+    process.env.CODEX_REAL_BIN = 'native-codex';
+    assert.equal(configuredCliBin('codex'), 'native-codex');
+    process.env.CODEX_DEFAULT_PROVIDER_PROFILE_ID = 'cliproxyminimax';
+    assert.equal(configuredCliBin('codex'), process.env.CODEX_CLI_BIN);
+  });
+});
+
+test('Codex desktop flags only apply to Codex instances', t => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-desktop-'));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  withPatchedEnv({
+    ENV_FILE: path.join(tempDir, '.env'), BRIDGE_HOME: tempDir, BRIDGE_ENGINE: 'codex',
+    TG_BOT_TOKEN: 'test-token', TG_ALLOWED_USER_ID: '1', CODEX_APP_AUTOLAUNCH: 'true',
+    CODEX_APP_SYNC_ON_OPEN: 'true', CODEX_APP_SYNC_ON_TURN_COMPLETE: 'true',
+    CODEX_DEFAULT_PROVIDER_PROFILE_ID: 'openai-native', CODEX_REAL_BIN: 'test-native',
+    CODEX_CLI_BIN: 'test-wrapper', STORE_PATH: undefined, STATUS_PATH: undefined,
+    LOG_PATH: undefined, LOCK_PATH: undefined,
+  }, () => {
+    for (const engine of ['codex', 'claude', 'gemini', 'opencode']) {
+      process.env.BRIDGE_ENGINE = engine;
+      const config = loadConfig();
+      assert.equal(config.codexAppAutolaunch, engine === 'codex');
+      assert.equal(config.codexAppSyncOnOpen, engine === 'codex');
+      assert.equal(config.codexAppSyncOnTurnComplete, engine === 'codex');
+      assert.equal(config.codexCliBin, configuredCliBin('codex'));
+      assert.equal(config.codexProviderProfiles[0]?.cliBin, 'test-native');
+      assert.equal(config.codexProviderProfiles[1]?.cliBin, 'test-wrapper');
+    }
+  });
+});
+
+test('loadConfig reads bridge runtime settings from ENV_FILE', t => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-codex-config-test-'));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
   const envFile = path.join(tempDir, '.env.gemini');
   const workspace = path.join(tempDir, 'workspace');
   const bridgeHome = path.join(tempDir, 'bridge-home');
@@ -126,8 +177,9 @@ test('loadConfig reads bridge runtime settings from ENV_FILE', () => {
   });
 });
 
-test('loadConfig reads Codex model catalog from a JSON file', () => {
+test('loadConfig reads Codex model catalog from a JSON file', t => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-codex-model-catalog-test-'));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
   const envFile = path.join(tempDir, '.env.codex');
   const catalogPath = path.join(tempDir, 'catalog.json');
   fs.writeFileSync(catalogPath, JSON.stringify([
@@ -149,6 +201,8 @@ test('loadConfig reads Codex model catalog from a JSON file', () => {
 
   withPatchedEnv({
     ENV_FILE: envFile,
+    BRIDGE_HOME: tempDir,
+    STORE_PATH: undefined, STATUS_PATH: undefined, LOG_PATH: undefined, LOCK_PATH: undefined,
     TG_BOT_TOKEN: undefined,
     TG_ALLOWED_USER_ID: undefined,
     BRIDGE_ENGINE: undefined,
@@ -163,8 +217,9 @@ test('loadConfig reads Codex model catalog from a JSON file', () => {
   });
 });
 
-test('loadConfig keeps OpenAI as the default Codex provider profile when a proxy provider is configured', () => {
+test('loadConfig keeps OpenAI as the default Codex provider profile when a proxy provider is configured', t => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-codex-default-provider-test-'));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
   const envFile = path.join(tempDir, '.env.codex');
   const catalogPath = path.join(tempDir, 'catalog.json');
   fs.writeFileSync(catalogPath, JSON.stringify([
@@ -185,6 +240,8 @@ test('loadConfig keeps OpenAI as the default Codex provider profile when a proxy
 
   withPatchedEnv({
     ENV_FILE: envFile,
+    BRIDGE_HOME: tempDir,
+    STORE_PATH: undefined, STATUS_PATH: undefined, LOG_PATH: undefined, LOCK_PATH: undefined,
     TG_BOT_TOKEN: undefined,
     TG_ALLOWED_USER_ID: undefined,
     BRIDGE_ENGINE: undefined,
@@ -200,8 +257,9 @@ test('loadConfig keeps OpenAI as the default Codex provider profile when a proxy
   });
 });
 
-test('loadConfig allows overriding the default Codex provider profile explicitly', () => {
+test('loadConfig allows overriding the default Codex provider profile explicitly', t => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-codex-explicit-provider-test-'));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
   const envFile = path.join(tempDir, '.env.codex');
   const catalogPath = path.join(tempDir, 'catalog.json');
   fs.writeFileSync(catalogPath, JSON.stringify([
@@ -223,6 +281,8 @@ test('loadConfig allows overriding the default Codex provider profile explicitly
 
   withPatchedEnv({
     ENV_FILE: envFile,
+    BRIDGE_HOME: tempDir,
+    STORE_PATH: undefined, STATUS_PATH: undefined, LOG_PATH: undefined, LOCK_PATH: undefined,
     TG_BOT_TOKEN: undefined,
     TG_ALLOWED_USER_ID: undefined,
     BRIDGE_ENGINE: undefined,
