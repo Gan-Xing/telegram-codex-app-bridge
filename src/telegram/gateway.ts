@@ -284,21 +284,30 @@ export class TelegramGateway extends EventEmitter {
   }
 
   private async registerCommands(): Promise<void> {
+    const zhCommands = getTelegramCommands('zh', this.bridgeEngine, { restart: this.supportsRestartCommand });
+    const enCommands = getTelegramCommands('en', this.bridgeEngine, { restart: this.supportsRestartCommand });
+    const frCommands = getTelegramCommands('fr', this.bridgeEngine, { restart: this.supportsRestartCommand });
     await callTelegramApi(this.botToken, 'setMyCommands', {
-      commands: getTelegramCommands('zh', this.bridgeEngine, { restart: this.supportsRestartCommand }),
+      commands: zhCommands,
     });
     await callTelegramApi(this.botToken, 'setMyCommands', {
-      commands: getTelegramCommands('en', this.bridgeEngine, { restart: this.supportsRestartCommand }),
+      commands: enCommands,
       language_code: 'en',
     });
     await callTelegramApi(this.botToken, 'setMyCommands', {
-      commands: getTelegramCommands('fr', this.bridgeEngine, { restart: this.supportsRestartCommand }),
+      commands: frCommands,
       language_code: 'fr',
     });
     await callTelegramApi(this.botToken, 'setMyCommands', {
-      commands: getTelegramCommands('zh', this.bridgeEngine, { restart: this.supportsRestartCommand }),
+      commands: zhCommands,
       language_code: 'zh',
     });
+    for (const scope of [{ type: 'all_private_chats' }, { type: 'all_group_chats' }, { type: 'all_chat_administrators' }]) {
+      await callTelegramApi(this.botToken, 'setMyCommands', {
+        commands: zhCommands,
+        scope,
+      });
+    }
   }
 
   private async pollLoop(pollSessionId: number): Promise<void> {
