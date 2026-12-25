@@ -4,6 +4,7 @@ import { classifyTurnCompletion, type TurnCompletionState } from './turn_complet
 export interface RawExecCommandEvent {
   callId: string;
   turnId: string;
+  outcome?: 'failed' | 'declined';
   command: string[];
   cwd: string | null;
   parsedCmd: any[];
@@ -21,6 +22,12 @@ export type TurnActivityState =
 export type TurnOutputKind = 'commentary' | 'final_answer' | 'tool_summary' | 'error';
 
 export type TurnActivityEvent =
+  | {
+      kind: 'mcp_started' | 'mcp_progress' | 'mcp_completed';
+      turnId: string;
+      itemId: string;
+      label: string;
+    }
   | {
       kind: 'agent_message_started';
       turnId: string;
@@ -81,6 +88,12 @@ export function normalizeTurnActivityEvent(notification: EngineNotification): Tu
       return normalizeAgentDeltaEvent(notification.params);
     case 'item/completed':
       return normalizeCompletedEvent(notification.params);
+    case 'item/mcpToolCall/progress': {
+      const turnId = extractTurnId(notification.params);
+      const itemId = extractItemId(notification.params);
+      if (!turnId || !itemId) return null;
+      return { kind: 'mcp_progress', turnId, itemId, label: compactLabel(notification.params?.message) };
+    }
     case 'codex/event/exec_command_begin':
       return normalizeToolEvent(notification.params, 'tool_started');
     case 'codex/event/exec_command_end':
@@ -107,6 +120,9 @@ function normalizeStartedEvent(params: any): TurnActivityEvent | null {
   if (!turnId) return null;
   const item = params?.item;
   const itemType = normalizeEventItemType(item);
+  if (itemType === 'commandexecution' || itemType === 'filechange' || itemType === 'mcptoolcall') {
+    return normalizeToolItem(turnId, item, itemType, false);
+  }
   if (itemType === 'reasoning') {
     return {
       kind: 'reasoning_started',
@@ -125,7 +141,7 @@ function normalizeStartedEvent(params: any): TurnActivityEvent | null {
     turnId,
     itemId,
     phase,
-    outputKind: classifyAgentOutput(phase, false),
+    outputKind: item.delivery === 'async' ? 'commentary' : classifyAgentOutput(phase, false),
   };
 }
 
@@ -151,6 +167,9 @@ function normalizeCompletedEvent(params: any): TurnActivityEvent | null {
   if (!turnId) return null;
   const item = params?.item;
   const itemType = normalizeEventItemType(item);
+  if (itemType === 'commandexecution' || itemType === 'filechange' || itemType === 'mcptoolcall') {
+    return normalizeToolItem(turnId, item, itemType, true);
+  }
   if (itemType === 'reasoning') {
     return {
       kind: 'reasoning_completed',
@@ -170,8 +189,32 @@ function normalizeCompletedEvent(params: any): TurnActivityEvent | null {
     itemId,
     phase,
     text: extractCompletedAgentText(params),
-    outputKind: classifyAgentOutput(phase, true),
+    outputKind: item.delivery === 'async' ? 'commentary' : classifyAgentOutput(phase, true),
   };
+}
+
+function compactLabel(value: unknown): string {
+  return typeof value === 'string' ? Array.from(value.replace(/\s+/g, ' ').trim()).slice(0, 160).join('') : '';
+}
+
+function normalizeToolItem(turnId: string, item: any, type: string, completed: boolean): TurnActivityEvent | null {
+  const callId = extractItemId(item);
+  if (!callId) return null;
+  if (type === 'mcptoolcall') {
+    return {
+      kind: completed ? 'mcp_completed' : 'mcp_started',
+      turnId, itemId: callId, label: compactLabel([item.server, item.tool].filter(Boolean).join('/')),
+    };
+  }
+  const parsedCmd = type === 'filechange'
+    ? (Array.isArray(item.changes) ? item.changes : []).map((change: any) => ({ type: 'edit', path: change?.path }))
+    : (Array.isArray(item.commandActions) ? item.commandActions : []).map((action: any) =>
+        action?.type === 'listFiles' ? { ...action, type: 'list_files' } : action);
+  const exec: RawExecCommandEvent = {
+    callId, turnId, command: [item.command ?? 'apply_patch'], cwd: item.cwd ?? null, parsedCmd,
+    ...(completed && (item.status === 'failed' || item.status === 'declined') && { outcome: item.status }),
+  };
+  return { kind: completed ? 'tool_completed' : 'tool_started', turnId, exec, state: inferToolActivityState(exec) };
 }
 
 function normalizeToolEvent(

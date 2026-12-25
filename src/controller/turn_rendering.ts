@@ -32,6 +32,7 @@ export interface ToolBatchCounts {
 
 export interface ToolBatchState {
   openCallIds: Set<string>;
+  unsuccessful?: boolean;
   actionKeys: Set<string>;
   actionLines: string[];
   counts: ToolBatchCounts;
@@ -60,6 +61,7 @@ export interface TurnRenderingState {
   pendingApprovalKinds: Set<PendingApprovalRecord['kind']>;
   pendingUserInputId: string | null;
   toolBatch: ToolBatchState | null;
+  mcpCalls?: Map<string, { label: string; progress: string; updatedAt: number }>;
   pendingArchivedStatus: ArchivedStatusContent | null;
   renderRetryTimer: NodeJS.Timeout | null;
   lastStreamFlushAt: number;
@@ -153,6 +155,11 @@ export class TurnRenderingCoordinator {
       active.toolBatch = createToolBatchState();
     }
     const descriptors = describeExecCommand(event);
+    if (event.outcome) {
+      active.toolBatch.unsuccessful = true;
+      const label = t(this.host.localeForChat(active.scopeId), event.outcome === 'declined' ? 'tool_declined' : 'tool_failed');
+      active.toolBatch.actionLines.unshift(`${label}: ${truncateInline(descriptors[0]?.line ?? event.callId, 180)}`);
+    }
     for (const descriptor of descriptors) {
       if (active.toolBatch.actionKeys.has(descriptor.key)) {
         continue;
@@ -171,7 +178,7 @@ export class TurnRenderingCoordinator {
       return;
     }
     this.clearToolBatchTimer(batch);
-    active.pendingArchivedStatus = renderArchivedToolBatchStatus(this.host.localeForChat(active.scopeId), batch.counts, batch.actionLines);
+    active.pendingArchivedStatus = renderArchivedToolBatchStatus(this.host.localeForChat(active.scopeId), batch);
     active.toolBatch = null;
   }
 
@@ -210,13 +217,14 @@ export class TurnRenderingCoordinator {
 
   renderActiveStatus(active: TurnRenderingState): string {
     const locale = this.host.localeForChat(active.scopeId);
+    const mcp = active.mcpCalls && [...active.mcpCalls.values()].at(-1);
     const baseStatus = renderActiveTurnStatus(locale, {
       interruptRequested: active.interruptRequested,
       pendingApprovalKinds: active.pendingApprovalKinds,
       awaitingUserInput: active.pendingUserInputId !== null,
-      toolStatusText: active.toolBatch
-        ? formatToolBatchStatus(locale, active.toolBatch.counts, active.toolBatch.actionLines, true)
-        : null,
+      toolStatusText: mcp
+        ? [`MCP: ${mcp.label}`, mcp.progress].filter(Boolean).join('\n')
+        : active.toolBatch ? formatToolBatchHeading(locale, active.toolBatch.counts, true) : null,
       reasoningActive: active.reasoningActiveCount > 0,
       hasStreamingReply: this.findStreamingSegment(active) !== null,
     });
@@ -237,7 +245,7 @@ export class TurnRenderingCoordinator {
         return;
       }
       batch.finalizeTimer = null;
-      active.pendingArchivedStatus = renderArchivedToolBatchStatus(this.host.localeForChat(active.scopeId), batch.counts, batch.actionLines);
+      active.pendingArchivedStatus = renderArchivedToolBatchStatus(this.host.localeForChat(active.scopeId), batch);
       active.toolBatch = null;
       void this.queueRender(active, { forceStatus: true });
     }, 600);
@@ -414,34 +422,18 @@ function incrementToolBatchCount(counts: ToolBatchCounts, kind: keyof ToolBatchC
   counts[kind] += 1;
 }
 
-function formatToolBatchStatus(
-  locale: AppLocale,
-  counts: ToolBatchCounts,
-  actionLines: string[],
-  inProgress: boolean,
-): string {
-  const heading = formatToolBatchHeading(locale, counts, inProgress);
-  if (inProgress) {
-    return heading;
-  }
-  const detailLines = actionLines.slice(0, 6);
-  if (detailLines.length === 0) {
-    return heading;
-  }
-  return [heading, ...detailLines].join('\n');
-}
-
 function renderArchivedToolBatchStatus(
   locale: AppLocale,
-  counts: ToolBatchCounts,
-  actionLines: string[],
+  batch: ToolBatchState,
 ): ArchivedStatusContent {
-  const text = formatToolBatchStatus(locale, counts, actionLines, false);
+  const { counts, actionLines } = batch;
+  const heading = batch.unsuccessful ? t(locale, 'tool_incomplete') : formatToolBatchHeading(locale, counts, false);
+  const lines = actionLines.slice(0, 12).map(line => truncateInline(line, 300));
+  const text = [heading, ...lines.slice(0, 6)].join('\n');
   if (actionLines.length === 0) {
     return { text, html: null };
   }
-  const heading = formatToolBatchHeading(locale, counts, false);
-  const detailLines = actionLines.slice(0, 12).map(line => escapeTelegramHtml(line));
+  const detailLines = lines.map(line => escapeTelegramHtml(line));
   const html = [
     `<b>${escapeTelegramHtml(heading)}</b>`,
     `<blockquote expandable>${detailLines.join('\n')}</blockquote>`,

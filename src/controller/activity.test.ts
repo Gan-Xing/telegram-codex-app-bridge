@@ -51,6 +51,43 @@ test('normalizes agent message lifecycle notifications', () => {
   });
 });
 
+test('normalizes native v2 command and file items without streaming command output or diffs', () => {
+  const command = normalizeTurnActivityEvent({
+    method: 'item/started',
+    params: {
+      turnId: 'turn', item: {
+        type: 'commandExecution', id: 'cmd', command: 'ls', commandActions: [{ type: 'listFiles', path: '/tmp' }],
+        aggregatedOutput: 'private-output',
+      },
+    },
+  });
+  assert.equal(command?.kind, 'tool_started');
+  assert.equal(command.state, 'reading');
+  assert.equal(command.exec.parsedCmd[0].type, 'list_files');
+  assert.ok(!JSON.stringify(command).includes('private-output'));
+  const patch = normalizeTurnActivityEvent({
+    method: 'item/completed',
+    params: {
+      turnId: 'turn', item: {
+        type: 'fileChange', id: 'patch', changes: [{ path: 'a.ts', diff: 'secret-diff' }],
+      },
+    },
+  });
+  assert.equal(patch?.kind, 'tool_completed');
+  assert.equal(patch.state, 'editing');
+  assert.deepEqual(patch.exec.parsedCmd, [{ type: 'edit', path: 'a.ts' }]);
+});
+
+test('async questions are displayed as commentary, not the final turn answer', () => {
+  const event = normalizeTurnActivityEvent({
+    method: 'item/completed',
+    params: { turnId: 'turn', item: { type: 'agentMessage', id: 'q', phase: 'final_answer', delivery: 'async', text: 'Ready?' } },
+  });
+  assert.equal(event?.kind, 'agent_message_completed');
+  assert.equal(event.outputKind, 'commentary');
+  assert.equal(event.text, 'Ready?');
+});
+
 test('normalizes raw tool command events into activity states', () => {
   const event = normalizeTurnActivityEvent({
     method: 'codex/event/exec_command_begin',

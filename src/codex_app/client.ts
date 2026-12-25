@@ -220,8 +220,7 @@ export class CodexAppClient extends EventEmitter {
       developerInstructions: null,
       personality: null,
       ephemeral: null,
-      experimentalRawEvents: true,
-      persistExtendedHistory: false,
+      experimentalRawEvents: false,
     });
     return mapThreadSessionState(result);
   }
@@ -238,8 +237,7 @@ export class CodexAppClient extends EventEmitter {
       model: null,
       modelProvider: null,
       personality: null,
-      experimentalRawEvents: true,
-      persistExtendedHistory: false,
+      excludeTurns: true,
     });
     return mapThreadSessionState(result);
   }
@@ -471,6 +469,10 @@ export class CodexAppClient extends EventEmitter {
           'codex/event/reasoning_content_delta',
           'codex/event/reasoning_raw_content_delta',
           'codex/event/exec_command_output_delta',
+          'codex/event/exec_command_begin',
+          'codex/event/exec_command_end',
+          'item/commandExecution/outputDelta',
+          'item/fileChange/outputDelta',
         ]
       }
     }, 10_000);

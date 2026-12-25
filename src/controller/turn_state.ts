@@ -27,6 +27,7 @@ export interface ToolBatchCounts {
 
 export interface ToolBatchState {
   openCallIds: Set<string>;
+  unsuccessful?: boolean;
   actionKeys: Set<string>;
   actionLines: string[];
   counts: ToolBatchCounts;
@@ -55,6 +56,7 @@ export interface ActiveTurn {
   buffer: string;
   finalText: string | null;
   completionState: TurnCompletionState;
+  settling?: boolean;
   completionStatusText: string | null;
   completionErrorText: string | null;
   interruptRequested: boolean;
@@ -65,6 +67,7 @@ export interface ActiveTurn {
   pendingApprovalKinds: Set<PendingApprovalRecord['kind']>;
   pendingUserInputId: string | null;
   toolBatch: ToolBatchState | null;
+  mcpCalls?: Map<string, { label: string; progress: string; updatedAt: number }>;
   pendingArchivedStatus: ArchivedStatusContent | null;
   planMessageId: number | null;
   planText: string | null;

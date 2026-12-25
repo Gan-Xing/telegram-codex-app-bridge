@@ -14,6 +14,7 @@ import type { TelegramMessageService } from './telegram_message_service.js';
 import type { StatusPreviewCoordinator } from './status_preview.js';
 import { sanitizeAssistantText } from '../assistant_text.js';
 import { formatUserError } from './utils.js';
+import type { TurnActivityEvent } from './activity.js';
 
 interface TurnExecutionHost {
   logger: Logger;
@@ -164,9 +165,9 @@ export class TurnExecutionCoordinator {
     });
   }
 
-  async handleTurnActivityEvent(activity: any): Promise<void> {
+  async handleTurnActivityEvent(activity: TurnActivityEvent): Promise<void> {
     const active = this.host.turns.get(activity.turnId);
-    if (!active) {
+    if (!active || active.settling) {
       return;
     }
 
@@ -210,6 +211,26 @@ export class TurnExecutionCoordinator {
         await this.host.turnRendering.queueRender(active, { forceStatus: true });
         return;
       }
+      case 'mcp_started': {
+        active.mcpCalls ??= new Map();
+        active.mcpCalls.set(activity.itemId, { label: activity.label, progress: '', updatedAt: 0 });
+        await this.host.turnRendering.queueRender(active);
+        return;
+      }
+      case 'mcp_progress': {
+        const call = active.mcpCalls?.get(activity.itemId);
+        if (!call || !activity.label || call.progress === activity.label) return;
+        call.progress = activity.label;
+        const now = Date.now();
+        if (now - call.updatedAt < 1000) return;
+        call.updatedAt = now;
+        await this.host.turnRendering.queueRender(active);
+        return;
+      }
+      case 'mcp_completed': {
+        if (active.mcpCalls?.delete(activity.itemId)) await this.host.turnRendering.queueRender(active);
+        return;
+      }
       case 'tool_started': {
         this.host.turnRendering.noteToolCommandStart(active, activity.exec);
         await this.host.turnRendering.queueRender(active, { forceStatus: true });
@@ -221,6 +242,7 @@ export class TurnExecutionCoordinator {
         return;
       }
       case 'turn_completed': {
+        active.settling = true;
         active.completionState = activity.state;
         active.completionStatusText = activity.statusText ?? null;
         active.completionErrorText = activity.errorText ?? null;

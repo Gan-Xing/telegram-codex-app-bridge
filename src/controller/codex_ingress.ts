@@ -38,6 +38,10 @@ export class CodexIngressRouter {
   async handleNotification(notification: EngineNotification): Promise<void> {
     const activity = normalizeTurnActivityEvent(notification);
     if (activity) {
+      const active = this.host.turns.get(activity.turnId);
+      const { threadId, profileId } = notification.params ?? {};
+      if (active && ((profileId && active.profileId && profileId !== active.profileId)
+        || (threadId && threadId !== active.threadId))) return;
       await this.host.turnExecution.handleTurnActivityEvent(activity);
       return;
     }
