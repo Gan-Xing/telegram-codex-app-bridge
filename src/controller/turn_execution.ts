@@ -255,7 +255,7 @@ export class TurnExecutionCoordinator {
     }
   }
 
-  async rejectDraftOnlyApprovalRequestIfNeeded(serverRequestId: string | number, params: any): Promise<boolean> {
+  async rejectDraftOnlyApprovalRequestIfNeeded(serverRequestId: string | number, params: any, denial: unknown): Promise<boolean> {
     const turnId = typeof params?.turnId === 'string' ? params.turnId : String(params?.turnId || '');
     if (!turnId) {
       return false;
@@ -265,7 +265,7 @@ export class TurnExecutionCoordinator {
       return false;
     }
     active.guidedPlanExecutionBlocked = true;
-    await this.host.app.respond(serverRequestId, { decision: 'decline' }, active.scopeId);
+    await this.host.app.respond(serverRequestId, denial, active.scopeId);
     await this.host.messages.sendMessage(active.scopeId, t(this.host.localeForChat(active.scopeId), 'plan_draft_execution_blocked'));
     if (!active.interruptRequested) {
       try {
@@ -324,8 +324,8 @@ export class TurnExecutionCoordinator {
     return true;
   }
 
-  async notePendingApprovalStatus(threadId: string, kind: PendingApprovalRecord['kind']): Promise<void> {
-    const active = this.host.turns.findByThreadId(threadId);
+  async notePendingApprovalStatus(turnId: string, kind: PendingApprovalRecord['kind']): Promise<void> {
+    const active = this.host.turns.get(turnId);
     if (!active) {
       return;
     }
@@ -333,17 +333,19 @@ export class TurnExecutionCoordinator {
     await this.host.turnRendering.queueRender(active, { forceStatus: true });
   }
 
-  async clearPendingApprovalStatus(threadId: string, kind: PendingApprovalRecord['kind']): Promise<void> {
-    const active = this.host.turns.findByThreadId(threadId);
+  async clearPendingApprovalStatus(turnId: string, kind: PendingApprovalRecord['kind']): Promise<void> {
+    const active = this.host.turns.get(turnId);
     if (!active) {
       return;
     }
+    if (this.host.store.listPendingApprovals(active.scopeId).some((entry) =>
+      entry.threadId === active.threadId && entry.kind === kind && entry.turnId === active.turnId)) return;
     active.pendingApprovalKinds.delete(kind);
     await this.host.turnRendering.queueRender(active, { forceStatus: true });
   }
 
-  async notePendingUserInputStatus(threadId: string, localId: string): Promise<void> {
-    const active = this.host.turns.findByThreadId(threadId);
+  async notePendingUserInputStatus(turnId: string, localId: string): Promise<void> {
+    const active = this.host.turns.get(turnId);
     if (!active) {
       return;
     }
@@ -351,8 +353,8 @@ export class TurnExecutionCoordinator {
     await this.host.turnRendering.queueRender(active, { forceStatus: true });
   }
 
-  async clearPendingUserInputStatus(threadId: string, localId: string): Promise<void> {
-    const active = this.host.turns.findByThreadId(threadId);
+  async clearPendingUserInputStatus(turnId: string, localId: string): Promise<void> {
+    const active = this.host.turns.get(turnId);
     if (!active || active.pendingUserInputId !== localId) {
       return;
     }

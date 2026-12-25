@@ -135,7 +135,7 @@ export interface ModelInfo {
   variantReasoningEfforts?: Record<string, ReasoningEffortValue | null>;
 }
 
-export type ApprovalKind = 'command' | 'fileChange';
+export type ApprovalKind = 'command' | 'fileChange' | 'permissions';
 
 export interface PendingUserInputOption {
   label: string;

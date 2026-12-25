@@ -1,4 +1,5 @@
 import { t } from '../i18n.js';
+import { denyApproval, denyPermissions, describePermissions } from '../codex_app/permissions.js';
 import type {
   AppLocale,
   PendingApprovalRecord,
@@ -11,15 +12,21 @@ export type InlineKeyboard = Array<Array<{ text: string; callback_data: string }
 
 export function buildApprovalKeyboard(
   locale: AppLocale,
-  localId: string,
+  record: PendingApprovalRecord,
   detailsOpen = false,
 ): InlineKeyboard {
+  const { localId } = record;
+  const labels = {
+    accept: t(locale, record.kind === 'permissions' ? 'button_allow_turn' : 'button_allow'),
+    session: t(locale, 'button_allow_session'),
+    deny: t(locale, 'button_deny'),
+  };
+  const decisions = (['accept', 'session', 'deny'] as const)
+    .filter(action => allowsApprovalAction(record, action))
+    .map(action => ({ text: labels[action], callback_data: `approval:${localId}:${action}` }));
+  if (record.kind === 'permissions') return [decisions];
   return [
-    [
-      { text: t(locale, 'button_allow'), callback_data: `approval:${localId}:accept` },
-      { text: t(locale, 'button_allow_session'), callback_data: `approval:${localId}:session` },
-      { text: t(locale, 'button_deny'), callback_data: `approval:${localId}:deny` },
-    ],
+    decisions,
     [{
       text: t(locale, detailsOpen ? 'button_back' : 'button_details'),
       callback_data: `approval:${localId}:${detailsOpen ? 'back' : 'details'}`,
@@ -164,17 +171,25 @@ export function buildPendingUserInputResponse(answers: Record<string, string[]>)
   );
 }
 
+function approvalLabel(locale: AppLocale, record: PendingApprovalRecord): string {
+  if (record.kind === 'command' && record.details?.commandKind === 'writeStdin') {
+    return t(locale, 'approval_kind_stdin');
+  }
+  if (record.kind === 'command' && record.details?.commandKind === 'humanCommand') {
+    return t(locale, 'approval_kind_human');
+  }
+  return t(locale, `approval_kind_${record.kind}`);
+}
+
 export function renderApprovalMessage(locale: AppLocale, record: PendingApprovalRecord, decision?: ApprovalAction): string {
   const lines = [
-    t(locale, 'approval_requested', {
-      kind: record.kind === 'fileChange' ? t(locale, 'approval_kind_fileChange') : t(locale, 'approval_kind_command'),
-    }),
+    t(locale, 'approval_requested', { kind: approvalLabel(locale, record) }),
     t(locale, 'line_thread', { value: record.threadId }),
     t(locale, 'line_turn', { value: record.turnId }),
   ];
   if (record.riskLevel) lines.push(t(locale, 'line_risk', { value: t(locale, `approval_risk_${record.riskLevel}`) }));
   if (record.summary) lines.push(t(locale, 'line_summary', { value: record.summary }));
-  if (record.command) lines.push(t(locale, 'line_command', { value: truncateInline(record.command, 120) }));
+  if (record.command) lines.push(t(locale, 'line_command', { value: record.command }));
   if (record.cwd) lines.push(t(locale, 'line_cwd', { value: record.cwd }));
   if (record.reason) lines.push(t(locale, 'line_reason', { value: record.reason }));
   if (decision) {
@@ -191,9 +206,7 @@ export function renderApprovalMessage(locale: AppLocale, record: PendingApproval
 export function renderApprovalDetailsMessage(locale: AppLocale, record: PendingApprovalRecord): string {
   const lines = [
     t(locale, 'approval_details_title'),
-    t(locale, 'approval_requested', {
-      kind: record.kind === 'fileChange' ? t(locale, 'approval_kind_fileChange') : t(locale, 'approval_kind_command'),
-    }),
+    t(locale, 'approval_requested', { kind: approvalLabel(locale, record) }),
     t(locale, 'line_thread', { value: record.threadId }),
     t(locale, 'line_turn', { value: record.turnId }),
   ];
@@ -219,26 +232,41 @@ export function deriveApprovalDetails(
   kind: PendingApprovalRecord['kind'],
   params: any,
 ): Pick<PendingApprovalRecord, 'summary' | 'riskLevel' | 'details'> {
+  if (kind === 'permissions') {
+    return {
+      summary: describePermissions(params.permissions),
+      riskLevel: 'high',
+      details: { permissions: params.permissions },
+    };
+  }
   if (kind === 'command') {
     const commandText = typeof params?.command === 'string'
       ? params.command
       : Array.isArray(params?.command)
         ? params.command.map((part: unknown) => String(part)).join(' ')
         : null;
+    const context = params.networkApprovalContext;
+    const permissions = describePermissions(params.additionalPermissions);
     return {
-      summary: commandText ? truncateInline(commandText, 120) : 'Run a command in the workspace',
+      summary: [
+        params.environmentId ? `environment: ${params.environmentId}` : null,
+        context?.host ? `network: ${context.protocol ?? ''} ${context.host}` : null,
+        permissions,
+      ].filter(Boolean).join('\n') || null,
       riskLevel: inferCommandApprovalRisk(commandText),
       details: {
         command: commandText,
+        commandKind: params.kind ?? 'command',
         cwd: typeof params?.cwd === 'string' ? params.cwd : null,
         parsedCmd: Array.isArray(params?.parsedCmd) ? params.parsedCmd : [],
+        availableDecisions: params.availableDecisions ?? null,
       },
     };
   }
 
   const changes = normalizeFileChangeApprovalDetails(params);
   return {
-    summary: changes.summary,
+    summary: params.grantRoot ? `${changes.summary}\ngrantRoot: ${params.grantRoot}` : changes.summary,
     riskLevel: inferFileChangeApprovalRisk(changes.paths, changes.counts),
     details: {
       paths: changes.paths,
@@ -247,13 +275,25 @@ export function deriveApprovalDetails(
   };
 }
 
-export function mapApprovalDecision(action: ApprovalAction): unknown {
-  const decision = action === 'accept'
-    ? 'accept'
-    : action === 'session'
-      ? 'acceptForSession'
-      : 'decline';
-  return { decision };
+export function allowsApprovalAction(record: PendingApprovalRecord, action: ApprovalAction): boolean {
+  if (action === 'deny') return true;
+  if (record.kind === 'permissions') {
+    const summary = describePermissions(record.details?.permissions);
+    return action === 'accept' && Boolean(summary) && record.summary === summary;
+  }
+  if (action === 'session' && record.details?.commandKind === 'humanCommand') return false;
+  const decisions = record.details?.availableDecisions;
+  return decisions == null || (Array.isArray(decisions) && decisions.includes(action === 'accept' ? 'accept' : 'acceptForSession'));
+}
+
+export function mapApprovalDecision(action: ApprovalAction, record: PendingApprovalRecord): unknown {
+  if (record.kind === 'permissions') {
+    return action === 'accept' && allowsApprovalAction(record, action)
+      ? { permissions: record.details?.permissions, scope: 'turn' }
+      : denyPermissions();
+  }
+  if (action === 'deny') return denyApproval(record.details?.availableDecisions);
+  return { decision: action === 'accept' ? 'accept' : 'acceptForSession' };
 }
 
 export function isPendingUserInputReview(record: PendingUserInputRecord): boolean {

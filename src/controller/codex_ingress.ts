@@ -1,4 +1,5 @@
 import type { EngineNotification, EngineProvider, EngineServerRequest } from '../engine/types.js';
+import { denyApproval, denyPermissions, describePermissions } from '../codex_app/permissions.js';
 import { t } from '../i18n.js';
 import type { Logger } from '../logger.js';
 import type { BridgeStore } from '../store/database.js';
@@ -46,6 +47,13 @@ export class CodexIngressRouter {
       return;
     }
     switch (notification.method) {
+      case 'serverRequest/resolved': {
+        const { threadId, requestId } = notification.params ?? {};
+        if (typeof threadId === 'string' && (typeof requestId === 'number' || typeof requestId === 'string')) {
+          await this.host.approvalsAndInputs.resolveServerRequest(threadId, String(requestId));
+        }
+        return;
+      }
       case 'bridge/profile_disconnected': {
         const profileId = typeof notification.params?.profileId === 'string'
           ? notification.params.profileId.trim()
@@ -128,29 +136,49 @@ export class CodexIngressRouter {
   }
 
   async handleServerRequest(request: EngineServerRequest): Promise<void> {
-    switch (request.method) {
-      case 'item/commandExecution/requestApproval': {
-        const params = request.params as any;
-        if (await this.host.turnExecution.rejectDraftOnlyApprovalRequestIfNeeded(request.id, params)) {
-          return;
-        }
-        await this.host.approvalsAndInputs.handleApprovalRequest('command', request.id, params);
+    const params = request.params ?? {};
+    const active = this.host.turns.get(params.turnId);
+    const isPermissions = request.method === 'item/permissions/requestApproval';
+    const denial = isPermissions ? denyPermissions() : denyApproval(params.availableDecisions);
+    // Only let the Telegram owner of this live Codex turn decide. Requests
+    // from another profile/turn must never fall back to a legacy binding.
+    if (isPermissions || params.profileId) {
+      if (!active || active.settling || active.threadId !== params.threadId
+        || !params.profileId || active.profileId !== params.profileId
+        || this.host.store.getActiveProviderProfile(active.scopeId) !== params.profileId
+        || this.host.store.getBinding(active.scopeId)?.threadId !== params.threadId) {
+        if (request.method.endsWith('/requestApproval')) await this.host.app.respond(request.id, denial);
+        else await this.host.app.respondError(request.id, 'No matching active turn for this request');
         return;
       }
+    }
+    switch (request.method) {
+      case 'item/permissions/requestApproval':
+      case 'item/commandExecution/requestApproval':
       case 'item/fileChange/requestApproval': {
-        const params = request.params as any;
-        if (await this.host.turnExecution.rejectDraftOnlyApprovalRequestIfNeeded(request.id, params)) {
+        if (await this.host.turnExecution.rejectDraftOnlyApprovalRequestIfNeeded(request.id, params, denial)) return;
+        if (this.host.app.isServerRequestPending?.(String(request.id)) === false) return;
+        const kind = isPermissions ? 'permissions' : request.method === 'item/fileChange/requestApproval' ? 'fileChange' : 'command';
+        if (kind === 'command' && ((params.additionalPermissions && !describePermissions(params.additionalPermissions))
+          || (params.kind != null && !['command', 'writeStdin', 'humanCommand'].includes(params.kind)))) {
+          await this.host.app.respond(request.id, denial, active?.scopeId);
+          if (active) {
+            await this.host.messages.sendMessage(active.scopeId, t(this.host.localeForChat(active.scopeId), 'permissions_denied'));
+          }
           return;
         }
-        await this.host.approvalsAndInputs.handleApprovalRequest('fileChange', request.id, params);
+        await this.host.approvalsAndInputs.handleApprovalRequest(kind, request.id, params);
         return;
       }
       case 'item/tool/requestUserInput': {
-        const params = request.params as any;
-        const threadId = typeof params?.threadId === 'string' ? params.threadId : String(params?.threadId || '');
-        const active = threadId ? this.host.turns.findByThreadId(threadId) : null;
+        const threadId = String(params.threadId || '');
         const scopeId = active?.scopeId ?? (threadId ? this.host.store.findChatIdByThreadId(threadId) : null);
-        if (scopeId && !this.host.settings.shouldAllowInteractiveUserInput(scopeId)) {
+        if (!scopeId || !Array.isArray(params.questions) || params.questions.length === 0
+          || params.questions.some((question: any) => question?.isSecret)) {
+          await this.host.app.respondError(request.id, 'No safe Telegram prompt available for this input request');
+          return;
+        }
+        if (!this.host.settings.shouldAllowInteractiveUserInput(scopeId)) {
           const locale = this.host.localeForChat(scopeId);
           await this.host.app.respondError(
             request.id,

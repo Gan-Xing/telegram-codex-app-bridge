@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import type { AppConfig, CodexProviderProfileConfig } from '../config.js';
 import { CodexAppClient } from '../codex_app/client.js';
 import type { Logger } from '../logger.js';
@@ -32,6 +33,13 @@ interface ProfileRuntime {
   client: CodexAppClient;
 }
 
+interface PendingRequest {
+  profileId: string;
+  threadId: string;
+  turnId: string;
+  id: string | number;
+}
+
 export class CodexEngineProvider extends EventEmitter implements EngineProvider {
   readonly engine = 'codex' as const;
   readonly capabilities = {
@@ -49,6 +57,9 @@ export class CodexEngineProvider extends EventEmitter implements EngineProvider 
 
   private readonly profiles = new Map<string, ProfileRuntime>();
   private readonly connectedProfiles = new Set<string>();
+  // Server ids are connection-local, may be numeric, and can be reused.
+  // Never replay an old SQLite card against a different profile or socket.
+  private readonly pendingRequests = new Map<string, PendingRequest>();
   private userAgent: string | null = null;
 
   constructor(
@@ -85,6 +96,10 @@ export class CodexEngineProvider extends EventEmitter implements EngineProvider 
   }
 
   async stop(): Promise<void> {
+    // A manual /reconnect or account switch also ends connection-local
+    // goal ownership, thread attachments and outstanding prompts.
+    for (const profileId of this.connectedProfiles) this.retireProfile(profileId);
+    this.pendingRequests.clear();
     this.connectedProfiles.clear();
     this.userAgent = null;
     await Promise.all([...this.profiles.values()].map(async ({ client }) => client.stop()));
@@ -244,14 +259,29 @@ export class CodexEngineProvider extends EventEmitter implements EngineProvider 
     await client.interruptTurn(threadId, turnId);
   }
 
+  isServerRequestPending(requestId: string, scopeId?: string): boolean {
+    const entry = this.pendingRequests.get(requestId);
+    return Boolean(entry && (!scopeId || entry.profileId === this.resolveProfileId(scopeId)));
+  }
+
+  private takeRequest(requestId: string | number, scopeId?: string | null): PendingRequest {
+    const key = String(requestId);
+    const entry = this.pendingRequests.get(key);
+    if (!entry || !this.isServerRequestPending(key, scopeId ?? undefined)) {
+      throw new Error('The Codex request is no longer active for this profile');
+    }
+    this.pendingRequests.delete(key);
+    return entry;
+  }
+
   async respond(requestId: string | number, result: unknown, scopeId?: string | null): Promise<void> {
-    const client = await this.ensureProfileClient(this.resolveProfileId(scopeId));
-    await client.respond(requestId, result);
+    const entry = this.takeRequest(requestId, scopeId);
+    await this.getClient(entry.profileId).respond(entry.id, result);
   }
 
   async respondError(requestId: string | number, message: string, scopeId?: string | null): Promise<void> {
-    const client = await this.ensureProfileClient(this.resolveProfileId(scopeId));
-    await client.respondError(requestId, message);
+    const entry = this.takeRequest(requestId, scopeId);
+    await this.getClient(entry.profileId).respondError(entry.id, message);
   }
 
   async listModels(scopeId?: string | null): Promise<ModelInfo[]> {
@@ -289,6 +319,22 @@ export class CodexEngineProvider extends EventEmitter implements EngineProvider 
     await client.start();
   }
 
+  private retireRequests(profileId: string, matches: (request: PendingRequest) => boolean): void {
+    for (const [requestId, request] of this.pendingRequests) {
+      if (request.profileId !== profileId || !matches(request)) continue;
+      this.pendingRequests.delete(requestId);
+      this.emit('notification', {
+        method: 'serverRequest/resolved',
+        params: { profileId, requestId, threadId: request.threadId },
+      });
+    }
+  }
+
+  private retireProfile(profileId: string): void {
+    this.retireRequests(profileId, () => true);
+    this.emit('notification', { method: 'bridge/profile_disconnected', params: { profileId } });
+  }
+
   private createClient(profile: CodexProviderProfileConfig): CodexAppClient {
     const client = new CodexAppClient(
       profile.cliBin,
@@ -300,10 +346,26 @@ export class CodexEngineProvider extends EventEmitter implements EngineProvider 
       profile.modelCatalogMode ?? 'merge',
     );
     client.on('notification', (message: EngineNotification) => {
+      if (message.method === 'serverRequest/resolved') {
+        this.retireRequests(profile.id, (request) =>
+          request.id === message.params?.requestId && request.threadId === message.params?.threadId);
+        return;
+      }
+      if (message.method === 'turn/completed') {
+        this.retireRequests(profile.id, (request) =>
+          request.turnId === message.params?.turn?.id && request.threadId === message.params?.threadId);
+      }
       this.emit('notification', annotateProfileMessage(message, profile.id));
     });
     client.on('serverRequest', (message: EngineServerRequest) => {
-      this.emit('serverRequest', annotateProfileMessage(message, profile.id));
+      const id = randomUUID();
+      this.pendingRequests.set(id, {
+        profileId: profile.id,
+        id: message.id,
+        threadId: message.params?.threadId,
+        turnId: message.params?.turnId,
+      });
+      this.emit('serverRequest', annotateProfileMessage({ ...message, id }, profile.id));
     });
     client.on('connected', () => {
       this.connectedProfiles.add(profile.id);
@@ -313,10 +375,7 @@ export class CodexEngineProvider extends EventEmitter implements EngineProvider 
       }
     });
     client.on('disconnected', () => {
-      this.emit('notification', {
-        method: 'bridge/profile_disconnected',
-        params: { profileId: profile.id },
-      });
+      this.retireProfile(profile.id);
       const hadProfile = this.connectedProfiles.delete(profile.id);
       if (hadProfile && this.connectedProfiles.size === 0) {
         this.emit('disconnected');
@@ -328,7 +387,7 @@ export class CodexEngineProvider extends EventEmitter implements EngineProvider 
 
 function annotateProfileMessage<T extends EngineNotification | EngineServerRequest>(message: T, profileId: string): T {
   const params = message.params;
-  if (!params || typeof params !== 'object' || Array.isArray(params) || 'profileId' in params) {
+  if (!params || typeof params !== 'object' || Array.isArray(params)) {
     return message;
   }
   return {

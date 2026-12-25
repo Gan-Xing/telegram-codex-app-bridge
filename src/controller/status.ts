@@ -34,6 +34,7 @@ export function renderActiveTurnStatus(locale: AppLocale, snapshot: ActiveTurnSt
 
 export function formatApprovalKinds(locale: AppLocale, kinds: ReadonlySet<PendingApprovalRecord['kind']>): string {
   const values = [...kinds].map((kind) => {
+    if (kind === 'permissions') return t(locale, 'approval_kind_permissions');
     if (locale === 'zh') {
       return kind === 'fileChange' ? '文件修改' : '命令执行';
     }

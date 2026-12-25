@@ -210,6 +210,7 @@ export class CodexAppClient extends EventEmitter {
     const result = await this.request('thread/start', {
       cwd: options.cwd,
       approvalPolicy: options.approvalPolicy,
+      approvalsReviewer: 'user',
       model: options.model,
       modelProvider: null,
       serviceTier: options.serviceTier,
@@ -230,6 +231,7 @@ export class CodexAppClient extends EventEmitter {
       threadId: options.threadId,
       cwd: null,
       approvalPolicy: null,
+      approvalsReviewer: 'user',
       baseInstructions: null,
       developerInstructions: null,
       config: null,
@@ -248,6 +250,7 @@ export class CodexAppClient extends EventEmitter {
       input: options.input,
       cwd: options.cwd,
       approvalPolicy: options.approvalPolicy,
+      approvalsReviewer: 'user',
       sandboxPolicy: mapSandboxPolicy(options.sandboxMode),
       model: options.model,
       serviceTier: options.serviceTier,

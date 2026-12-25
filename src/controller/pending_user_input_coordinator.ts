@@ -23,12 +23,12 @@ import {
 interface PendingUserInputHost {
   store: BridgeStore;
   logger: Logger;
-  app: Pick<EngineProvider, 'respond' | 'respondError'>;
-  resolveChatByThread: (threadId: string) => string | null;
+  app: Pick<EngineProvider, 'respond' | 'respondError' | 'isServerRequestPending'>;
+  resolveChatByThread: (threadId: string, turnId: string) => string | null;
   localeForChat: (scopeId: string) => AppLocale;
   shouldAllowInteractiveUserInput: (scopeId: string) => boolean;
-  notePendingUserInputStatus: (threadId: string, localId: string) => Promise<void>;
-  clearPendingUserInputStatus: (threadId: string, localId: string) => Promise<void>;
+  notePendingUserInputStatus: (turnId: string, localId: string) => Promise<void>;
+  clearPendingUserInputStatus: (turnId: string, localId: string) => Promise<void>;
   sendMessage: (scopeId: string, text: string, inlineKeyboard?: InlineKeyboard) => Promise<number>;
   sendHtmlMessage: (scopeId: string, text: string, inlineKeyboard?: InlineKeyboard) => Promise<number>;
   editHtmlMessage: (scopeId: string, messageId: number, text: string, inlineKeyboard?: InlineKeyboard) => Promise<void>;
@@ -41,25 +41,70 @@ export class PendingUserInputCoordinator {
 
   async recoverPendingUserInputs(): Promise<void> {
     for (const pendingInput of this.host.store.listPendingUserInputs()) {
+      if (this.host.app.isServerRequestPending?.(pendingInput.serverRequestId) === false) {
+        await this.retire(pendingInput);
+        continue;
+      }
       const locale = this.host.localeForChat(pendingInput.chatId);
       const messageId = await this.openPendingUserInputPrompt(pendingInput, locale);
       this.host.store.updatePendingUserInputMessage(pendingInput.localId, messageId);
     }
   }
 
+  async resolveServerRequest(threadId: string, requestId: string): Promise<void> {
+    for (const record of this.host.store.listPendingUserInputs()) {
+      if (record.serverRequestId === requestId && record.threadId === threadId) await this.retire(record);
+    }
+  }
+
+  private async retire(record: PendingUserInputRecord): Promise<void> {
+    this.host.store.markPendingUserInputResolved(record.localId);
+    await this.host.clearPendingUserInputStatus(record.turnId, record.localId);
+    this.host.updateStatus();
+    if (record.messageId !== null) {
+      const locale = this.host.localeForChat(record.chatId);
+      await this.host.editHtmlMessage(record.chatId, record.messageId, t(locale, 'input_already_resolved'), [])
+        .catch((error) => this.host.logger.warn('telegram.input_retire_failed', { error: String(error) }));
+    }
+  }
+
+  private matchesBinding(record: PendingUserInputRecord): boolean {
+    if (!this.host.app.isServerRequestPending) return true;
+    return this.host.app.isServerRequestPending(record.serverRequestId, record.chatId)
+      && this.host.store.getBinding(record.chatId)?.threadId === record.threadId;
+  }
+
   async handlePendingUserInputRequest(serverRequestId: string | number, params: any): Promise<void> {
     const pendingInput = this.createPendingUserInputRecord(serverRequestId, params);
-    await this.host.notePendingUserInputStatus(pendingInput.threadId, pendingInput.localId);
-    const locale = this.host.localeForChat(pendingInput.chatId);
-    const messageId = await this.openPendingUserInputPrompt(pendingInput, locale);
-    this.host.store.updatePendingUserInputMessage(pendingInput.localId, messageId);
-    this.host.updateStatus();
+    try {
+      await this.host.notePendingUserInputStatus(pendingInput.turnId, pendingInput.localId);
+      if (this.host.store.getPendingUserInput(pendingInput.localId)?.resolvedAt) return;
+      const locale = this.host.localeForChat(pendingInput.chatId);
+      const messageId = await this.openPendingUserInputPrompt(pendingInput, locale);
+      if (this.host.store.getPendingUserInput(pendingInput.localId)?.resolvedAt) {
+        await this.host.editHtmlMessage(pendingInput.chatId, messageId, t(locale, 'input_already_resolved'), []);
+        return;
+      }
+      this.host.store.updatePendingUserInputMessage(pendingInput.localId, messageId);
+      this.host.updateStatus();
+    } catch (error) {
+      if (!this.host.store.getPendingUserInput(pendingInput.localId)?.resolvedAt) {
+        await this.retire(pendingInput);
+        await this.host.app.respondError(serverRequestId, 'Could not deliver Telegram prompt', pendingInput.chatId);
+      }
+      throw error;
+    }
   }
 
   async handlePendingUserInputText(scopeId: string, text: string, locale: AppLocale): Promise<boolean> {
     const record = this.host.store.getPendingUserInputForChat(scopeId);
     if (!record) {
       return false;
+    }
+    if (!this.matchesBinding(record)) {
+      if (this.host.app.isServerRequestPending?.(record.serverRequestId) === false) await this.retire(record);
+      await this.host.sendMessage(scopeId, t(locale, 'input_mismatch'));
+      return true;
     }
     if (!this.host.shouldAllowInteractiveUserInput(scopeId)) {
       await this.cancelPendingUserInput(record, locale);
@@ -97,7 +142,7 @@ export class PendingUserInputCoordinator {
       await this.host.answerCallback(event.callbackQueryId, t(locale, 'input_already_resolved'));
       return true;
     }
-    if (record.chatId !== event.scopeId || (record.messageId !== null && record.messageId !== event.messageId)) {
+    if (record.chatId !== event.scopeId || record.messageId !== event.messageId || !this.matchesBinding(record)) {
       await this.host.answerCallback(event.callbackQueryId, t(locale, 'input_mismatch'));
       return true;
     }
@@ -177,7 +222,7 @@ export class PendingUserInputCoordinator {
 
   private createPendingUserInputRecord(serverRequestId: string | number, params: any): PendingUserInputRecord {
     const threadId = String(params.threadId);
-    const scopeId = this.host.resolveChatByThread(threadId);
+    const scopeId = this.host.resolveChatByThread(threadId, params.turnId);
     if (!scopeId) {
       throw new Error(`No chat binding found for thread ${threadId}`);
     }
@@ -274,7 +319,7 @@ export class PendingUserInputCoordinator {
       record.chatId,
     );
     this.host.store.markPendingUserInputResolved(record.localId);
-    await this.host.clearPendingUserInputStatus(record.threadId, record.localId);
+    await this.host.clearPendingUserInputStatus(record.turnId, record.localId);
     if (record.messageId !== null) {
       try {
         await this.host.editHtmlMessage(record.chatId, record.messageId, renderResolvedPendingUserInputMessage(locale, record, answers), []);
@@ -293,7 +338,7 @@ export class PendingUserInputCoordinator {
   private async cancelPendingUserInput(record: PendingUserInputRecord, locale: AppLocale): Promise<void> {
     await this.host.app.respondError(record.serverRequestId, 'User cancelled the requested input', record.chatId);
     this.host.store.markPendingUserInputResolved(record.localId);
-    await this.host.clearPendingUserInputStatus(record.threadId, record.localId);
+    await this.host.clearPendingUserInputStatus(record.turnId, record.localId);
     if (record.messageId !== null) {
       try {
         await this.host.editHtmlMessage(record.chatId, record.messageId, renderCancelledPendingUserInputMessage(locale, record), []);

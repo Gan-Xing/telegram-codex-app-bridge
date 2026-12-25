@@ -22,14 +22,14 @@ import type { ApprovalAction, InlineKeyboard } from './approval_rendering.js';
 interface ApprovalInputHost {
   store: BridgeStore;
   logger: Logger;
-  app: Pick<EngineProvider, 'respond' | 'respondError'>;
-  resolveChatByThread: (threadId: string) => string | null;
+  app: Pick<EngineProvider, 'respond' | 'respondError' | 'isServerRequestPending'>;
+  resolveChatByThread: (threadId: string, turnId: string) => string | null;
   localeForChat: (scopeId: string) => AppLocale;
   shouldAllowInteractiveUserInput: (scopeId: string) => boolean;
-  notePendingApprovalStatus: (threadId: string, kind: PendingApprovalRecord['kind']) => Promise<void>;
-  clearPendingApprovalStatus: (threadId: string, kind: PendingApprovalRecord['kind']) => Promise<void>;
-  notePendingUserInputStatus: (threadId: string, localId: string) => Promise<void>;
-  clearPendingUserInputStatus: (threadId: string, localId: string) => Promise<void>;
+  notePendingApprovalStatus: (turnId: string, kind: PendingApprovalRecord['kind']) => Promise<void>;
+  clearPendingApprovalStatus: (turnId: string, kind: PendingApprovalRecord['kind']) => Promise<void>;
+  notePendingUserInputStatus: (turnId: string, localId: string) => Promise<void>;
+  clearPendingUserInputStatus: (turnId: string, localId: string) => Promise<void>;
   sendMessage: (scopeId: string, text: string, inlineKeyboard?: InlineKeyboard) => Promise<number>;
   sendHtmlMessage: (scopeId: string, text: string, inlineKeyboard?: InlineKeyboard) => Promise<number>;
   editMessage: (scopeId: string, messageId: number, text: string, inlineKeyboard?: InlineKeyboard) => Promise<void>;
@@ -57,6 +57,13 @@ export class ApprovalInputCoordinator {
 
   async recoverPendingUserInputs(): Promise<void> {
     await this.pendingInputs.recoverPendingUserInputs();
+  }
+
+  async resolveServerRequest(threadId: string, requestId: string): Promise<void> {
+    await Promise.all([
+      this.approvals.resolveServerRequest(threadId, requestId),
+      this.pendingInputs.resolveServerRequest(threadId, requestId),
+    ]);
   }
 
   async handleApprovalRequest(

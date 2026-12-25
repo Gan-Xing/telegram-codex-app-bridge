@@ -6,6 +6,7 @@ import type { EngineProvider } from '../engine/types.js';
 import type { AppLocale, PendingApprovalRecord } from '../types.js';
 import type { TelegramCallbackEvent } from '../telegram/gateway.js';
 import {
+  allowsApprovalAction,
   buildApprovalKeyboard,
   deriveApprovalDetails,
   mapApprovalDecision,
@@ -18,11 +19,11 @@ import {
 interface ApprovalHost {
   store: BridgeStore;
   logger: Logger;
-  app: Pick<EngineProvider, 'respond'>;
-  resolveChatByThread: (threadId: string) => string | null;
+  app: Pick<EngineProvider, 'respond' | 'isServerRequestPending'>;
+  resolveChatByThread: (threadId: string, turnId: string) => string | null;
   localeForChat: (scopeId: string) => AppLocale;
-  notePendingApprovalStatus: (threadId: string, kind: PendingApprovalRecord['kind']) => Promise<void>;
-  clearPendingApprovalStatus: (threadId: string, kind: PendingApprovalRecord['kind']) => Promise<void>;
+  notePendingApprovalStatus: (turnId: string, kind: PendingApprovalRecord['kind']) => Promise<void>;
+  clearPendingApprovalStatus: (turnId: string, kind: PendingApprovalRecord['kind']) => Promise<void>;
   sendMessage: (scopeId: string, text: string, inlineKeyboard?: InlineKeyboard) => Promise<number>;
   editMessage: (scopeId: string, messageId: number, text: string, inlineKeyboard?: InlineKeyboard) => Promise<void>;
   answerCallback: (callbackQueryId: string, text: string) => Promise<void>;
@@ -43,14 +44,29 @@ export class ApprovalCoordinator {
 
   async recoverPendingApprovals(): Promise<void> {
     for (const approval of this.host.store.listPendingApprovals()) {
+      if (this.host.app.isServerRequestPending?.(approval.serverRequestId) === false) {
+        await this.retire(approval);
+      } else {
+        await this.showApproval(approval);
+      }
+    }
+  }
+
+  async resolveServerRequest(threadId: string, requestId: string): Promise<void> {
+    for (const approval of this.host.store.listPendingApprovals()) {
+      if (approval.serverRequestId === requestId && approval.threadId === threadId) await this.retire(approval);
+    }
+  }
+
+  private async retire(approval: PendingApprovalRecord): Promise<void> {
+    this.host.store.markApprovalResolved(approval.localId);
+    this.clearApprovalTimer(approval.localId);
+    await this.host.clearPendingApprovalStatus(approval.turnId, approval.kind);
+    this.host.updateStatus();
+    if (approval.messageId !== null) {
       const locale = this.host.localeForChat(approval.chatId);
-      const messageId = await this.host.sendMessage(
-        approval.chatId,
-        renderApprovalMessage(locale, approval),
-        buildApprovalKeyboard(locale, approval.localId),
-      );
-      this.host.store.updatePendingApprovalMessage(approval.localId, messageId);
-      this.armApprovalTimer(approval.localId);
+      await this.host.editMessage(approval.chatId, approval.messageId, t(locale, 'approval_already_resolved'), [])
+        .catch((error) => this.host.logger.warn('telegram.approval_retire_failed', { error: String(error) }));
     }
   }
 
@@ -60,13 +76,33 @@ export class ApprovalCoordinator {
     params: any,
   ): Promise<void> {
     const approval = this.createApprovalRecord(kind, serverRequestId, params);
-    await this.host.notePendingApprovalStatus(approval.threadId, approval.kind);
+    try {
+      await this.host.notePendingApprovalStatus(approval.turnId, approval.kind);
+      if (!this.host.store.getPendingApproval(approval.localId)?.resolvedAt) await this.showApproval(approval);
+    } catch (error) {
+      if (!this.host.store.getPendingApproval(approval.localId)?.resolvedAt) await this.expireApproval(approval.localId);
+      throw error;
+    }
+  }
+
+  private async showApproval(approval: PendingApprovalRecord): Promise<void> {
     const locale = this.host.localeForChat(approval.chatId);
+    const text = renderApprovalMessage(locale, approval);
+    if (text.length > 4000 || (approval.kind === 'permissions' && !allowsApprovalAction(approval, 'accept'))) {
+      await this.host.app.respond(approval.serverRequestId, mapApprovalDecision('deny', approval), approval.chatId);
+      await this.retire(approval);
+      await this.host.sendMessage(approval.chatId, t(locale, 'permissions_denied'));
+      return;
+    }
     const messageId = await this.host.sendMessage(
       approval.chatId,
-      renderApprovalMessage(locale, approval),
-      buildApprovalKeyboard(locale, approval.localId),
+      text,
+      buildApprovalKeyboard(locale, approval),
     );
+    if (this.host.store.getPendingApproval(approval.localId)?.resolvedAt) {
+      await this.host.editMessage(approval.chatId, messageId, t(locale, 'approval_already_resolved'), []);
+      return;
+    }
     this.host.store.updatePendingApprovalMessage(approval.localId, messageId);
     this.armApprovalTimer(approval.localId);
     this.host.updateStatus();
@@ -83,7 +119,10 @@ export class ApprovalCoordinator {
       await this.host.answerCallback(event.callbackQueryId, t(locale, 'approval_already_resolved'));
       return true;
     }
-    if (approval.chatId !== event.scopeId || (approval.messageId !== null && approval.messageId !== event.messageId)) {
+    if (approval.chatId !== event.scopeId || approval.messageId !== event.messageId
+      || this.host.app.isServerRequestPending?.(approval.serverRequestId, approval.chatId) === false
+      || ((approval.kind === 'permissions' || this.host.app.isServerRequestPending)
+        && this.host.store.getBinding(event.scopeId)?.threadId !== approval.threadId)) {
       await this.host.answerCallback(event.callbackQueryId, t(locale, 'approval_mismatch'));
       return true;
     }
@@ -93,7 +132,7 @@ export class ApprovalCoordinator {
           event.scopeId,
           approval.messageId,
           action === 'details' ? renderApprovalDetailsMessage(locale, approval) : renderApprovalMessage(locale, approval),
-          buildApprovalKeyboard(locale, approval.localId, action === 'details'),
+          buildApprovalKeyboard(locale, approval, action === 'details'),
         );
       }
       await this.host.answerCallback(
@@ -103,10 +142,14 @@ export class ApprovalCoordinator {
       return true;
     }
 
-    await this.host.app.respond(approval.serverRequestId, mapApprovalDecision(action), approval.chatId);
+    if (!allowsApprovalAction(approval, action)) {
+      await this.host.answerCallback(event.callbackQueryId, t(locale, 'unsupported_action'));
+      return true;
+    }
+    await this.host.app.respond(approval.serverRequestId, mapApprovalDecision(action, approval), approval.chatId);
     this.host.store.markApprovalResolved(localId);
     this.clearApprovalTimer(localId);
-    await this.host.clearPendingApprovalStatus(approval.threadId, approval.kind);
+    await this.host.clearPendingApprovalStatus(approval.turnId, approval.kind);
     await this.host.answerCallback(event.callbackQueryId, t(locale, 'decision_recorded'));
     if (approval.messageId !== null) {
       await this.host.editMessage(event.scopeId, approval.messageId, renderApprovalMessage(locale, approval, action));
@@ -117,7 +160,7 @@ export class ApprovalCoordinator {
 
   private createApprovalRecord(kind: PendingApprovalRecord['kind'], serverRequestId: string | number, params: any): PendingApprovalRecord {
     const threadId = String(params.threadId);
-    const scopeId = this.host.resolveChatByThread(threadId);
+    const scopeId = this.host.resolveChatByThread(threadId, params.turnId);
     if (!scopeId) {
       throw new Error(`No chat binding found for thread ${threadId}`);
     }
@@ -173,9 +216,9 @@ export class ApprovalCoordinator {
       return;
     }
     try {
-      await this.host.app.respond(approval.serverRequestId, { decision: 'decline' }, approval.chatId);
+      await this.host.app.respond(approval.serverRequestId, mapApprovalDecision('deny', approval), approval.chatId);
       this.host.store.markApprovalResolved(localId);
-      await this.host.clearPendingApprovalStatus(approval.threadId, approval.kind);
+      await this.host.clearPendingApprovalStatus(approval.turnId, approval.kind);
       const locale = this.host.localeForChat(approval.chatId);
       if (approval.messageId !== null) {
         await this.host.editMessage(approval.chatId, approval.messageId, renderApprovalMessage(locale, approval, 'deny'));
@@ -184,6 +227,8 @@ export class ApprovalCoordinator {
       }
     } catch (error) {
       this.host.logger.error('approval.timeout_failed', { localId, error: String(error) });
+      this.host.store.markApprovalResolved(localId);
+      await this.host.clearPendingApprovalStatus(approval.turnId, approval.kind);
     } finally {
       this.clearApprovalTimer(localId);
       this.host.updateStatus();

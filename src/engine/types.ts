@@ -189,6 +189,7 @@ export interface EngineProvider {
   startReview?(options: StartReviewOptions): Promise<ReviewStartResult>;
   steerTurn(options: SteerTurnOptions): Promise<TurnSteerResult>;
   interruptTurn(threadId: string, turnId: string, scopeId?: string | null): Promise<void>;
+  isServerRequestPending?(requestId: string, scopeId?: string): boolean;
   respond(requestId: string | number, result: unknown, scopeId?: string | null): Promise<void>;
   respondError(requestId: string | number, message: string, scopeId?: string | null): Promise<void>;
 

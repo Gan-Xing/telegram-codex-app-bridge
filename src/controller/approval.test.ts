@@ -7,6 +7,7 @@ import type { AppConfig } from '../config.js';
 import { Logger } from '../logger.js';
 import { BridgeStore } from '../store/database.js';
 import { renderApprovalDetailsMessage, renderApprovalMessage } from './approval_input.js';
+import { allowsApprovalAction, deriveApprovalDetails } from './approval_rendering.js';
 import type { PendingApprovalRecord } from '../types.js';
 import type { TelegramCallbackEvent } from '../telegram/gateway.js';
 import { createBridgeComposition } from './composition.js';
@@ -48,6 +49,19 @@ test('renderApprovalMessage shows risk and summary for command approvals', () =>
   assert.match(text, /Approval requested: command/);
   assert.match(text, /Risk: High/);
   assert.match(text, /Summary: rm -rf build && pnpm install/);
+});
+
+test('approval cards distinguish terminal input and never offer session grants for human checkpoints', () => {
+  const command = 'echo ' + 'long '.repeat(40) + 'end-of-input';
+  const card = (kind: string) => ({
+    ...makeApproval(), command, ...deriveApprovalDetails('command', { command, kind, environmentId: 'remote' }),
+  });
+  const rendered = renderApprovalMessage('en', card('writeStdin'));
+  assert.match(rendered, /input to a running terminal/);
+  assert.match(rendered, /environment: remote/);
+  assert.match(rendered, /end-of-input/);
+  assert.equal(allowsApprovalAction(card('humanCommand'), 'session'), false);
+  assert.equal(allowsApprovalAction(card('humanCommand'), 'accept'), true);
 });
 
 test('renderApprovalDetailsMessage lists changed paths for file approvals', () => {

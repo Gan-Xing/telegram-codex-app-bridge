@@ -213,7 +213,7 @@ export class WorkflowStateRepository {
     return {
       localId: String(row.local_id),
       serverRequestId: String(row.server_request_id),
-      kind: row.kind === 'fileChange' ? 'fileChange' : 'command',
+      kind: row.kind === 'fileChange' || row.kind === 'permissions' ? row.kind : 'command',
       chatId: String(row.chat_id),
       threadId: String(row.thread_id),
       turnId: String(row.turn_id),
