@@ -44,6 +44,8 @@ export interface StartThreadOptions {
 export interface ResumeThreadOptions {
   threadId: string;
   scopeId?: string | null;
+  /** Saved workspace for CLI sessions whose in-memory session map was lost. */
+  cwd?: string | null;
 }
 
 export interface TextTurnInput {

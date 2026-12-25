@@ -202,7 +202,7 @@ export class GeminiEngineProvider extends EventEmitter implements EngineProvider
   }
 
   async resumeThread(options: ResumeThreadOptions): Promise<ThreadSessionState> {
-    const session = this.getOrCreateSession(options.threadId);
+    const session = this.getOrCreateSession(options.threadId, { cwd: options.cwd ?? null, model: null });
     return this.toThreadSessionState(session);
   }
 
@@ -376,6 +376,8 @@ export class GeminiEngineProvider extends EventEmitter implements EngineProvider
           this.emitNotification({
             method: 'sessionConfigured',
             params: {
+              turnId: active.turnId,
+              threadId: active.threadId,
               session_id: sessionId,
               cwd: active.cwd,
               model: event.model ?? active.model,

@@ -57,6 +57,53 @@ test('BridgeStore isolates bindings and settings per active provider profile', (
   });
 });
 
+test('CLI session promotion only updates live records of the bound topic and profile', () => {
+  withStore(store => {
+    const local = 'claude-local-abc';
+    const scopeId = '42::10';
+    const other = '42::11';
+    for (const topic of [scopeId, other]) {
+      store.setBinding(topic, local, '/original');
+      store.saveActiveTurnPreview({ turnId: 'turn-' + topic, scopeId: topic, threadId: local, messageId: 101 });
+      store.saveThreadHistoryPreview({ scopeId: topic, threadId: local, messageId: 102 });
+      store.savePendingAttachmentBatch({
+        batchId: topic, scopeId: topic, chatId: '42', threadId: local, mediaGroupId: null,
+        noteText: 'note', attachments: [], receiptMessageId: 103, status: 'pending',
+        createdAt: 1, updatedAt: 1, resolvedAt: null,
+      });
+      for (const status of ['queued', 'processing', 'completed'] as const) {
+        store.saveQueuedTurnInput({
+          queueId: topic + status, scopeId: topic, chatId: '42', threadId: local, input: [], sourceSummary: status,
+          telegramMessageId: 104, status, createdAt: 1, updatedAt: 1,
+        });
+      }
+    }
+    store.setActiveProviderProfile(scopeId, 'alternative');
+    assert.equal(store.bindCliSession(scopeId, local, 'wrong-scope'), false);
+    store.setBinding(scopeId, local, '/saved');
+    store.cacheThreadList(scopeId, [{
+      threadId: local, cwd: '/saved', name: null, status: 'idle', preview: '', modelProvider: 'claude', updatedAt: 1,
+    }]);
+    assert.equal(store.bindCliSession(scopeId, local, 'claude-local-wrong'), false);
+    assert.equal(store.bindCliSession(scopeId, local, 'actual'), true);
+    assert.equal(store.bindCliSession(scopeId, local, 'late'), false);
+    assert.equal(store.getBinding(scopeId)?.threadId, 'actual');
+    assert.equal(store.getBinding(scopeId)?.cwd, '/saved');
+    assert.equal(store.getCachedThread(scopeId, 1)?.threadId, 'actual');
+    for (const topic of [scopeId, other]) {
+      const expected = topic === scopeId ? 'actual' : local;
+      assert.equal(store.getThreadHistoryPreview(topic)?.threadId, expected);
+      assert.equal(store.listActiveTurnPreviews().find(row => row.scopeId === topic)?.threadId, expected);
+      assert.equal(store.getPendingAttachmentBatch(topic)?.threadId, expected);
+      assert.equal(store.getQueuedTurnInput(topic + 'processing')?.threadId, expected);
+      assert.equal(store.getQueuedTurnInput(topic + 'queued')?.threadId, expected);
+      assert.equal(store.getQueuedTurnInput(topic + 'completed')?.threadId, local);
+    }
+    store.setActiveProviderProfile(scopeId, 'openai-native');
+    assert.equal(store.getBinding(scopeId)?.threadId, local);
+  });
+});
+
 test('BridgeStore persists Telegram goal cards per provider profile', () => {
   withStore((store) => {
     store.saveGoalCard({

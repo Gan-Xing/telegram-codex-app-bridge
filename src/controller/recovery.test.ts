@@ -4,8 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { AppConfig } from '../config.js';
+import { createEngineProvider } from '../engine/factory.js';
+import type { TelegramGateway } from '../telegram/gateway.js';
 import { Logger } from '../logger.js';
 import { BridgeStore } from '../store/database.js';
+import { createBridgeComposition } from './composition.js';
 import { BridgeController } from './controller.js';
 import type { GuidedPlanSession } from '../types.js';
 
@@ -194,6 +197,101 @@ test('controller.start restores plan confirmation prompts after restart', async 
     assert.equal(store.getPlanSession('aa11bb22')?.lastPromptMessageId !== null, true);
   });
 });
+
+for (const engine of ['claude', 'gemini'] as const) {
+  test(engine + ' CLI init persists the owning topic, queued work and workspace across restart', async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-session-'));
+    const config: AppConfig = { ...makeConfig(dir), bridgeEngine: engine };
+    const cwd = path.join(dir, 'another project');
+    const scopeId = '-100::15';
+    const sessionId = '8bf0b08e-df70-4c49-ab8c-f32c21642db4';
+    const logger = new Logger('error', config.logPath);
+    const runs: Array<{ cwd: string; resumeSessionId: string | null; prompt: string }> = [];
+    let sendLine: (line: string) => void = () => assert.fail('CLI has not started');
+    const open = () => {
+      const store = new BridgeStore(config.storePath);
+      const app = createEngineProvider(config, logger);
+      (app as any).client.run = (options: typeof runs[number], callbacks: { onStdoutLine: typeof sendLine }) => {
+        runs.push(options);
+        sendLine = callbacks.onStdoutLine;
+        return { cancel() {} };
+      };
+      const bridge = createBridgeComposition(config, store, logger, makeBot() as unknown as TelegramGateway, app);
+      const events: Promise<void>[] = [];
+      app.on('notification', event => events.push(bridge.codexRouter.handleNotification(event)));
+      const close = async () => {
+        await Promise.all(events);
+        await bridge.turnLifecycle.abandonAllTurns();
+        bridge.turnGuidance.stop();
+        await app.stop();
+        store.close();
+      };
+      return { bridge, store, events, close };
+    };
+    let instance = open();
+    t.after(async () => {
+      await instance.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+    const { bridge, store, events } = instance;
+    const binding = await bridge.sessions.createBinding(scopeId, cwd);
+    const local = binding.threadId;
+    store.setBinding('-100::16', 'unrelated', dir);
+    store.setChatSettings(scopeId, 'chosen-model', null, 'en');
+    store.cacheThreadList(scopeId, [{
+      threadId: local, cwd, name: null, status: 'idle', preview: '', modelProvider: engine, updatedAt: 1,
+    }]);
+    store.setThreadNameOverride(scopeId, local, 'Keep my name');
+    await bridge.turnExecution.startIncomingTurn(scopeId, '-100', 'supergroup', 15, binding, [
+      { type: 'text', text: 'first', text_elements: [] },
+    ]);
+    const active = bridge.activeTurns.findByScope(scopeId)!;
+    const queue = (text: string) => bridge.turnQueue.enqueuePreparedTurnInput({
+      scopeId, chatId: '-100', threadId: active.threadId, sourceSummary: text,
+      input: [{ type: 'text', text, text_elements: [] }],
+    }, 'en');
+    const before = await queue('queued before init');
+    const init = { session_id: sessionId, model: 'resolved-model', ...(engine === 'claude'
+      ? { type: 'system', subtype: 'init' } : { type: 'init' }) };
+    const stale = () => bridge.codexRouter.handleNotification({
+      method: 'sessionConfigured', params: { turnId: active.turnId, threadId: local, session_id: 'wrong-session' },
+    });
+    store.setBinding(scopeId, 'new-binding', cwd);
+    await stale();
+    assert.equal(store.getBinding(scopeId)?.threadId, 'new-binding');
+    store.setBinding(scopeId, local, cwd);
+    assert.equal(store.getQueuedTurnInput(before.queueId)?.threadId, local);
+    const staging = bridge.turnQueue.enqueueTurnInput(binding, {
+      chatId: '-100', topicId: 15, mediaGroupId: null, scopeId, chatType: 'supergroup',
+      userId: 'user-1', text: 'queued during init', messageId: 17, attachments: [],
+      entities: [], replyToBot: false, languageCode: 'en',
+    }, 'en');
+    sendLine(JSON.stringify(init));
+    const during = await staging;
+    await Promise.all(events);
+    await stale();
+    const after = await queue('queued after init');
+    assert.equal(active.threadId, sessionId);
+    assert.equal(store.getBinding(scopeId)?.threadId, sessionId);
+    assert.equal(store.getBinding('-100::16')?.threadId, 'unrelated');
+    assert.equal(store.getCachedThread(scopeId, 1)?.threadId, sessionId);
+    assert.equal(store.getThreadNameOverride(scopeId, sessionId), 'Keep my name');
+    assert.equal(store.getChatSettings(scopeId)?.model, 'chosen-model');
+    assert.equal(store.getQueuedTurnInput(before.queueId)?.threadId, sessionId);
+    assert.equal(store.getQueuedTurnInput(during.queueId)?.threadId, sessionId);
+    assert.equal(store.getQueuedTurnInput(after.queueId)?.threadId, sessionId);
+    assert.equal(bridge.attachedThreads.has(store.getActiveProviderProfile(scopeId), sessionId), true);
+    assert.equal(runs[0]?.resumeSessionId, null);
+
+    await instance.close();
+    instance = open();
+    await instance.bridge.turnQueue.recoverQueuedTurns();
+    assert.equal(runs.length, 2);
+    assert.equal(runs[1]?.resumeSessionId, sessionId);
+    assert.equal(runs[1]?.cwd, cwd);
+    assert.equal(runs[1]?.prompt, 'queued before init');
+  });
+}
 
 test('controller.start automatically resumes queued inputs when nothing blocks them', async () => {
   await withController(async (controller, store, _bot, app, tempDir) => {

@@ -72,9 +72,18 @@ export class CodexIngressRouter {
         return;
       }
       case 'sessionConfigured': {
-        const params = notification.params as any;
-        const threadId = String(params.session_id || '');
-        if (!threadId) {
+        const params = notification.params ?? {};
+        const threadId = typeof params.session_id === 'string' ? params.session_id.trim() : '';
+        if (!threadId) return;
+        // A headless CLI assigns the real session ID only after its first
+        // turn starts. Route by that turn, not by an as-yet unknown ID.
+        const engine = this.host.app.engine;
+        if (engine === 'claude' || engine === 'gemini') {
+          const active = this.host.turns.get(params.turnId);
+          if (active && !active.settling && active.threadId === params.threadId
+            && active.threadId.startsWith(engine + '-local-')) {
+            this.host.sessions.bindCliSession(active, threadId);
+          }
           return;
         }
         const active = this.host.turns.findByThreadId(threadId);

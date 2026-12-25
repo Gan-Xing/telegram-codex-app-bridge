@@ -309,7 +309,9 @@ export class ThreadSessionService {
   }
 
   async bindCachedThread(scopeId: string, threadId: string): Promise<ThreadBinding> {
-    const session = await this.host.app.resumeThread({ threadId, scopeId });
+    const cli = this.host.config.bridgeEngine === 'claude' || this.host.config.bridgeEngine === 'gemini';
+    const cwd = cli ? this.host.store.listCachedThreads(scopeId).find(t => t.threadId === threadId)?.cwd : null;
+    const session = await this.host.app.resumeThread({ threadId, scopeId, ...(cwd && { cwd }) });
     return this.storeThreadSession(scopeId, session, 'replace');
   }
 
@@ -330,6 +332,15 @@ export class ThreadSessionService {
       cwd,
       updatedAt: Date.now(),
     };
+  }
+
+  bindCliSession(active: ActiveTurn, sessionId: string): void {
+    const { scopeId, profileId, threadId } = active;
+    if (!profileId || profileId !== this.host.store.getActiveProviderProfile(scopeId)) return;
+    if (!this.host.store.bindCliSession(scopeId, threadId, sessionId)) return;
+    this.host.attachedThreads.replace(profileId, threadId, sessionId);
+    active.threadId = sessionId;
+    this.host.updateStatus();
   }
 
   handleSessionConfigured(scopeId: string, params: any): void {
@@ -465,7 +476,7 @@ export class ThreadSessionService {
     scopeId: string,
     binding: Pick<ThreadBinding, 'threadId' | 'cwd'>,
   ): Promise<ThreadBinding> {
-    const session = await this.host.app.resumeThread({ threadId: binding.threadId, scopeId });
+    const session = await this.host.app.resumeThread({ threadId: binding.threadId, scopeId, cwd: binding.cwd });
     return this.storeThreadSession(scopeId, session, 'seed');
   }
 

@@ -91,6 +91,39 @@ export class BridgeStore {
     this.chatState.setBinding(chatId, threadId, cwd);
   }
 
+  /** Promote only the still-bound CLI placeholder, including work saved before CLI init. */
+  bindCliSession(scopeId: string, placeholder: string, sessionId: string): boolean {
+    const localId = /^(claude|gemini)-local-/;
+    if (!localId.test(placeholder) || !sessionId.trim() || localId.test(sessionId)) return false;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const binding = this.getBinding(scopeId);
+      if (binding?.threadId !== placeholder) {
+        this.db.exec('ROLLBACK');
+        return false;
+      }
+      this.setBinding(scopeId, sessionId, binding.cwd);
+      this.chatState.replaceCachedThreadId(scopeId, placeholder, sessionId);
+      this.db.prepare(`
+        UPDATE queued_turn_inputs SET thread_id = ?
+        WHERE scope_id = ? AND thread_id = ? AND status IN ('queued', 'processing')
+      `).run(sessionId, scopeId, placeholder);
+      this.db.prepare(`
+        UPDATE pending_attachment_batches SET thread_id = ?
+        WHERE scope_id = ? AND thread_id = ? AND status = 'pending'
+      `).run(sessionId, scopeId, placeholder);
+      this.db.prepare('UPDATE active_turn_previews SET thread_id = ? WHERE scope_id = ? AND thread_id = ?')
+        .run(sessionId, scopeId, placeholder);
+      this.db.prepare('UPDATE thread_history_previews SET thread_id = ? WHERE scope_id = ? AND thread_id = ?')
+        .run(sessionId, scopeId, placeholder);
+      this.db.exec('COMMIT');
+      return true;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   clearBinding(chatId: string): void {
     this.chatState.clearBinding(chatId);
   }

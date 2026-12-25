@@ -348,6 +348,24 @@ export class ChatStateRepository {
     });
   }
 
+  replaceCachedThreadId(scopeId: string, previous: string, current: string): void {
+    const profile = this.getActiveProviderProfile(scopeId);
+    if (profile === this.defaultProviderProfileId) {
+      this.db.prepare('UPDATE thread_cache SET thread_id = ? WHERE chat_id = ? AND thread_id = ?')
+        .run(current, scopeId, previous);
+    } else {
+      this.db.prepare(`
+        UPDATE workspace_thread_cache SET thread_id = ?
+        WHERE scope_id = ? AND provider_profile_id = ? AND thread_id = ?
+      `).run(current, scopeId, profile, previous);
+    }
+    const name = this.getThreadNameOverride(scopeId, previous);
+    if (name) {
+      this.setThreadNameOverride(scopeId, current, name);
+      this.clearThreadNameOverride(scopeId, previous);
+    }
+  }
+
   setThreadNameOverride(chatId: string, threadId: string, customName: string): void {
     const normalized = customName.trim();
     if (!normalized) {

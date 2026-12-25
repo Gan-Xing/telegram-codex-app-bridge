@@ -78,6 +78,11 @@ export class ThreadAttachmentRegistry {
     this.byProfile.set(profileId, threads);
   }
 
+  replace(profileId: string, previous: string, current: string): void {
+    this.byProfile.get(profileId)?.delete(previous);
+    this.add(profileId, current);
+  }
+
   clear(profileId?: string): void {
     if (profileId === undefined) this.byProfile.clear();
     else this.byProfile.delete(profileId);

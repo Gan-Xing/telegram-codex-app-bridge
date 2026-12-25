@@ -46,13 +46,17 @@ export class TurnQueueCoordinator {
     event: TelegramTextEvent,
     locale: AppLocale,
   ): Promise<QueuedTurnInputRecord> {
+    const active = this.host.turns.findByScope(event.scopeId);
+    const owner = active?.threadId === binding.threadId ? active : null;
     const input = await this.host.buildTurnInput(binding, event, locale);
+    // The first CLI init can promote a local ID while input is being staged.
+    const threadId = owner?.threadId ?? binding.threadId;
     const sourceSummary = summarizeTelegramInput(event.text, event.attachments) || t(locale, 'queue_item_summary_fallback');
     return this.enqueuePreparedTurnInput(
       {
         scopeId: event.scopeId,
         chatId: event.chatId,
-        threadId: binding.threadId,
+        threadId,
         input,
         sourceSummary,
       },
