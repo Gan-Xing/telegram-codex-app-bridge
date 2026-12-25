@@ -9,6 +9,8 @@ import type {
   ReasoningEffortValue,
   SandboxModeValue,
   ServiceTierValue,
+  ThreadGoal,
+  ThreadGoalStatus,
   ThreadSessionState,
 } from '../types.js';
 
@@ -113,6 +115,7 @@ export interface ReviewStartResult {
 export interface EngineCapabilities {
   threads: boolean;
   reveal: boolean;
+  goals?: boolean;
   guidedPlan: 'full' | 'basic' | 'none';
   approvals: 'full' | 'limited' | 'none';
   steerActiveTurn: boolean;
@@ -125,6 +128,7 @@ export interface EngineCapabilities {
 export const DEFAULT_ENGINE_CAPABILITIES: EngineCapabilities = {
   threads: true,
   reveal: true,
+  goals: false,
   guidedPlan: 'full',
   approvals: 'full',
   steerActiveTurn: true,
@@ -171,6 +175,15 @@ export interface EngineProvider {
   startThread(options: StartThreadOptions): Promise<ThreadSessionState>;
   resumeThread(options: ResumeThreadOptions): Promise<ThreadSessionState>;
   revealThread(threadId: string, scopeId?: string | null): Promise<void>;
+  getGoal?(input: { scopeId: string; threadId: string }): Promise<ThreadGoal | null>;
+  setGoal?(input: {
+    scopeId: string;
+    threadId: string;
+    objective?: string | null;
+    status?: ThreadGoalStatus | null;
+    tokenBudget?: number | null;
+  }): Promise<ThreadGoal>;
+  clearGoal?(input: { scopeId: string; threadId: string }): Promise<boolean>;
 
   startTurn(options: StartTurnOptions): Promise<TurnStartResult>;
   startReview?(options: StartReviewOptions): Promise<ReviewStartResult>;

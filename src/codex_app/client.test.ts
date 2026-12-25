@@ -194,3 +194,61 @@ test('CodexAppClient sends native review/start payloads unchanged', async () => 
     reviewThreadId: 'review-thread-1',
   });
 });
+
+test('CodexAppClient wraps native thread goal methods', async () => {
+  const client = new CodexAppClient(
+    'codex',
+    '',
+    false,
+    new Logger('error', path.join(os.tmpdir(), 'telegram-codex-client-goal.test.log')),
+    process.platform,
+  ) as any;
+
+  const requests: Array<{ method: string; params: unknown }> = [];
+  client.request = async (method: string, params: unknown) => {
+    requests.push({ method, params });
+    if (method === 'thread/goal/clear') {
+      return { cleared: true };
+    }
+    return {
+      goal: {
+        threadId: 'thread-1',
+        objective: 'Ship goal support',
+        status: 'active',
+        tokenBudget: 1000,
+        tokensUsed: 10,
+        timeUsedSeconds: 5,
+        createdAt: '2026-07-09T00:00:00.000Z',
+        updatedAt: '2026-07-09T00:00:05.000Z',
+      },
+    };
+  };
+
+  const goal = await client.setGoal({
+    threadId: 'thread-1',
+    objective: 'Ship goal support',
+    status: 'active',
+    tokenBudget: 1000,
+  });
+  assert.equal(goal.objective, 'Ship goal support');
+  assert.equal(goal.status, 'active');
+
+  await client.getGoal('thread-1');
+  assert.equal(await client.clearGoal('thread-1'), true);
+
+  assert.deepEqual(requests, [{
+    method: 'thread/goal/set',
+    params: {
+      threadId: 'thread-1',
+      objective: 'Ship goal support',
+      status: 'active',
+      tokenBudget: 1000,
+    },
+  }, {
+    method: 'thread/goal/get',
+    params: { threadId: 'thread-1' },
+  }, {
+    method: 'thread/goal/clear',
+    params: { threadId: 'thread-1' },
+  }]);
+});

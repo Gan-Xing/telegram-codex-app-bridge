@@ -22,6 +22,7 @@ import type {
 } from '../types.js';
 import { AttachmentStateRepository } from './attachment_state_repository.js';
 import { ChatStateRepository } from './chat_state_repository.js';
+import { GoalStateRepository } from './goal_state_repository.js';
 import { PlanStateRepository } from './plan_state_repository.js';
 import { PreviewStateRepository } from './preview_state_repository.js';
 import { QueueStateRepository } from './queue_state_repository.js';
@@ -30,12 +31,14 @@ export type {
   HistoricalCleanupOptions,
   HistoricalCleanupResult,
   ThreadHistoryPreviewRecord,
+  ThreadGoalCardRecord,
 } from './records.js';
 import type {
   ActiveTurnPreviewRecord,
   HistoricalCleanupOptions,
   HistoricalCleanupResult,
   ThreadHistoryPreviewRecord,
+  ThreadGoalCardRecord,
 } from './records.js';
 import { initializeBridgeStoreSchema } from './schema.js';
 import { openSqliteDatabase, type SqliteDatabase } from './sqlite.js';
@@ -47,6 +50,7 @@ export class BridgeStore {
   private readonly attachments: AttachmentStateRepository;
   private readonly workflow: WorkflowStateRepository;
   private readonly plans: PlanStateRepository;
+  private readonly goals: GoalStateRepository;
   private readonly queue: QueueStateRepository;
   private readonly previews: PreviewStateRepository;
 
@@ -58,6 +62,7 @@ export class BridgeStore {
     this.attachments = new AttachmentStateRepository(this.db);
     this.workflow = new WorkflowStateRepository(this.db);
     this.plans = new PlanStateRepository(this.db);
+    this.goals = new GoalStateRepository(this.db);
     this.queue = new QueueStateRepository(this.db);
     this.previews = new PreviewStateRepository(this.db);
   }
@@ -378,6 +383,22 @@ export class BridgeStore {
 
   removeThreadHistoryPreview(scopeId: string): void {
     this.previews.removeThreadHistoryPreview(scopeId);
+  }
+
+  saveGoalCard(record: ThreadGoalCardRecord): void {
+    this.goals.saveGoalCard(record);
+  }
+
+  getGoalCard(scopeId: string, providerProfileId: string, threadId: string): ThreadGoalCardRecord | null {
+    return this.goals.getGoalCard(scopeId, providerProfileId, threadId);
+  }
+
+  findGoalCardByThreadId(threadId: string, providerProfileId?: string | null): ThreadGoalCardRecord | null {
+    return this.goals.findGoalCardByThreadId(threadId, providerProfileId);
+  }
+
+  removeGoalCard(scopeId: string, providerProfileId: string, threadId: string): void {
+    this.goals.removeGoalCard(scopeId, providerProfileId, threadId);
   }
 
   insertAudit(direction: 'inbound' | 'outbound', chatId: string, eventType: string, summary: string): void {

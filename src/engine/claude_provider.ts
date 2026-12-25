@@ -87,6 +87,7 @@ export class ClaudeEngineProvider extends EventEmitter implements EngineProvider
   readonly capabilities = {
     threads: true,
     reveal: false,
+    goals: false,
     guidedPlan: 'none',
     approvals: 'limited',
     steerActiveTurn: false,

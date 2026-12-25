@@ -8,6 +8,8 @@ import type {
   AppThread,
   AppThreadWithTurns,
   ModelInfo,
+  ThreadGoal,
+  ThreadGoalStatus,
   ThreadSessionState,
 } from '../types.js';
 import type {
@@ -35,6 +37,7 @@ export class CodexEngineProvider extends EventEmitter implements EngineProvider 
   readonly capabilities = {
     threads: true,
     reveal: true,
+    goals: true,
     guidedPlan: 'full',
     approvals: 'full',
     steerActiveTurn: true,
@@ -178,6 +181,32 @@ export class CodexEngineProvider extends EventEmitter implements EngineProvider 
     await client.revealThread(threadId);
   }
 
+  async getGoal(input: { scopeId: string; threadId: string }): Promise<ThreadGoal | null> {
+    const client = await this.ensureProfileClient(this.resolveProfileId(input.scopeId));
+    return client.getGoal(input.threadId);
+  }
+
+  async setGoal(input: {
+    scopeId: string;
+    threadId: string;
+    objective?: string | null;
+    status?: ThreadGoalStatus | null;
+    tokenBudget?: number | null;
+  }): Promise<ThreadGoal> {
+    const client = await this.ensureProfileClient(this.resolveProfileId(input.scopeId));
+    return client.setGoal({
+      threadId: input.threadId,
+      objective: input.objective ?? null,
+      status: input.status ?? null,
+      tokenBudget: input.tokenBudget ?? null,
+    });
+  }
+
+  async clearGoal(input: { scopeId: string; threadId: string }): Promise<boolean> {
+    const client = await this.ensureProfileClient(this.resolveProfileId(input.scopeId));
+    return client.clearGoal(input.threadId);
+  }
+
   async startTurn(options: StartTurnOptions): Promise<TurnStartResult> {
     const profileId = this.resolveProfileId(options.scopeId);
     const client = await this.ensureProfileClient(profileId);
@@ -271,10 +300,10 @@ export class CodexEngineProvider extends EventEmitter implements EngineProvider 
       profile.modelCatalogMode ?? 'merge',
     );
     client.on('notification', (message: EngineNotification) => {
-      this.emit('notification', message);
+      this.emit('notification', annotateProfileMessage(message, profile.id));
     });
     client.on('serverRequest', (message: EngineServerRequest) => {
-      this.emit('serverRequest', message);
+      this.emit('serverRequest', annotateProfileMessage(message, profile.id));
     });
     client.on('connected', () => {
       this.connectedProfiles.add(profile.id);
@@ -295,6 +324,20 @@ export class CodexEngineProvider extends EventEmitter implements EngineProvider 
     });
     return client;
   }
+}
+
+function annotateProfileMessage<T extends EngineNotification | EngineServerRequest>(message: T, profileId: string): T {
+  const params = message.params;
+  if (!params || typeof params !== 'object' || Array.isArray(params) || 'profileId' in params) {
+    return message;
+  }
+  return {
+    ...message,
+    params: {
+      ...params,
+      profileId,
+    },
+  };
 }
 
 export function createCodexEngineProvider(

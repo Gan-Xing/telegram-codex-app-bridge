@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildAccessSettingsKeyboard,
+  buildGoalKeyboard,
   buildThreadListKeyboard,
   buildModeSettingsKeyboard,
   buildModelSettingsKeyboard,
@@ -12,6 +13,7 @@ import {
   formatAccessPresetLabel,
   formatApprovalPolicyLabel,
   formatCollaborationModeLabel,
+  formatGoalMessage,
   formatModelDisplayName,
   formatModeSettingsMessage,
   formatModelSettingsMessage,
@@ -24,7 +26,34 @@ import {
   normalizeRequestedServiceTier,
   resolveRequestedModel,
 } from './presentation.js';
-import type { AppThread, ChatSessionSettings, ModelInfo } from '../types.js';
+import type { AppThread, ChatSessionSettings, ModelInfo, ThreadGoal } from '../types.js';
+
+test('goal presentation renders objective, usage, and status controls', () => {
+  const goal: ThreadGoal = {
+    threadId: 'thread-1',
+    objective: 'Ship /goal support <safely>',
+    status: 'active',
+    tokenBudget: 1000,
+    tokensUsed: 42,
+    timeUsedSeconds: 90,
+    createdAt: '2026-07-09T00:00:00.000Z',
+    updatedAt: '2026-07-09T00:01:00.000Z',
+  };
+
+  const rendered = formatGoalMessage('en', goal);
+  assert.match(rendered, /<b>Goal<\/b>/);
+  assert.match(rendered, /Status: active/);
+  assert.match(rendered, /Ship \/goal support &lt;safely&gt;/);
+  assert.match(rendered, /Tokens: 42 \/ 1000/);
+  assert.match(rendered, /Time: 1m/);
+
+  assert.deepEqual(buildGoalKeyboard('en', goal, 'openai-native'), [[
+    { text: 'Pause', callback_data: 'goal:openai-native:thread-1:pause' },
+  ], [
+    { text: 'Refresh', callback_data: 'goal:openai-native:thread-1:refresh' },
+    { text: 'Clear', callback_data: 'goal:openai-native:thread-1:clear' },
+  ]]);
+});
 
 test('formatThreadsMessage highlights current thread and metadata', () => {
   const threads: AppThread[] = [

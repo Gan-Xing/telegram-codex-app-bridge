@@ -75,6 +75,7 @@ export class GeminiEngineProvider extends EventEmitter implements EngineProvider
   readonly capabilities = {
     threads: true,
     reveal: false,
+    goals: false,
     guidedPlan: 'none',
     approvals: 'none',
     steerActiveTurn: false,

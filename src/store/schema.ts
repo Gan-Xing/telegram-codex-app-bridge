@@ -210,6 +210,21 @@ export function initializeBridgeStoreSchema(db: SqliteDatabase): void {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS thread_goal_cards (
+      scope_id TEXT NOT NULL,
+      provider_profile_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      message_id INTEGER,
+      objective TEXT,
+      status TEXT,
+      token_budget INTEGER,
+      tokens_used INTEGER,
+      time_used_seconds INTEGER,
+      created_at TEXT,
+      updated_at TEXT,
+      rendered_at INTEGER NOT NULL,
+      PRIMARY KEY (scope_id, provider_profile_id, thread_id)
+    );
     CREATE TABLE IF NOT EXISTS audit_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       direction TEXT NOT NULL,

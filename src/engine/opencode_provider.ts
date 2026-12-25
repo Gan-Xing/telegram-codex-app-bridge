@@ -91,6 +91,7 @@ export class OpenCodeEngineProvider extends EventEmitter implements EngineProvid
   readonly capabilities = {
     threads: true,
     reveal: false,
+    goals: false,
     guidedPlan: 'none',
     approvals: 'limited',
     steerActiveTurn: false,

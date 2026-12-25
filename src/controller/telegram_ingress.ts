@@ -19,6 +19,7 @@ import type { AppLocale, ThreadBinding } from '../types.js';
 import type { TurnRegistry } from './bridge_runtime.js';
 import type { AttachmentBatchCoordinator } from './attachment_batch.js';
 import type { ApprovalInputCoordinator, ApprovalAction } from './approval_input.js';
+import type { GoalCoordinator } from './goal.js';
 import type { GuidedPlanCoordinator, PlanRecoveryAction, PlanSessionAction } from './guided_plan.js';
 import type { ThreadPanelCoordinator } from './thread_panel.js';
 import type { TurnQueueCoordinator } from './turn_queue.js';
@@ -38,6 +39,7 @@ interface TelegramIngressHost {
   turns: TurnRegistry;
   attachmentBatches: AttachmentBatchCoordinator;
   approvalsAndInputs: ApprovalInputCoordinator;
+  goals: GoalCoordinator;
   guidedPlans: GuidedPlanCoordinator;
   threadPanels: ThreadPanelCoordinator;
   queue: TurnQueueCoordinator;
@@ -90,6 +92,7 @@ export class TelegramIngressRouter {
       queue: (event, locale, args) => this.host.queue.handleQueueCommand(event, locale, args),
       guide: (event, locale, args) => this.host.turnGuidance.handleGuideCommand(event, locale, args),
       review: (event, locale, args) => this.host.turnExecution.handleReviewCommand(event, locale, args),
+      goal: (event, locale, args) => this.host.goals.handleCommand(event, locale, args),
       permissions: (event, locale) => this.host.settings.showAccessSettingsPanel(event.scopeId, undefined, locale),
       access: (event, locale) => this.host.settings.showAccessSettingsPanel(event.scopeId, undefined, locale),
       plan: (event, locale, args) => this.host.settings.handlePlanAliasCommand(event, locale, args),
@@ -192,6 +195,16 @@ export class TelegramIngressRouter {
           event,
           match[1]!,
           match[2]! as PlanRecoveryAction,
+          locale,
+        ),
+      },
+      {
+        pattern: /^goal:([^:]+):([^:]+):(pause|resume|clear|refresh)$/,
+        handle: (event, match, locale) => this.host.goals.handleCallback(
+          event,
+          decodeURIComponent(match[1]!),
+          decodeURIComponent(match[2]!),
+          match[3]! as 'pause' | 'resume' | 'clear' | 'refresh',
           locale,
         ),
       },
@@ -626,6 +639,8 @@ export class TelegramIngressRouter {
       case 'guide':
         return capabilities.steerActiveTurn;
       case 'review':
+        return this.host.config.bridgeEngine === 'codex';
+      case 'goal':
         return this.host.config.bridgeEngine === 'codex';
       case 'reveal':
       case 'focus':

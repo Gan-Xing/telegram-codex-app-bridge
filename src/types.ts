@@ -14,6 +14,13 @@ export type ServiceTierValue = 'fast' | 'flex';
 export type CollaborationModeValue = 'default' | 'plan';
 export type GeminiApprovalModeValue = 'default' | 'auto_edit' | 'yolo' | 'plan';
 export type ThreadStatusKind = 'active' | 'idle' | 'notLoaded' | 'systemError';
+export type ThreadGoalStatus =
+  | 'active'
+  | 'paused'
+  | 'blocked'
+  | 'usageLimited'
+  | 'budgetLimited'
+  | 'complete';
 export type ApprovalRiskLevel = 'low' | 'medium' | 'high';
 export type GuidedPlanSessionState =
   | 'drafting_plan'
@@ -92,6 +99,17 @@ export interface AppThreadTurn {
 
 export interface AppThreadWithTurns extends AppThread {
   turns: AppThreadTurn[];
+}
+
+export interface ThreadGoal {
+  threadId: string;
+  objective: string;
+  status: ThreadGoalStatus;
+  tokenBudget: number | null;
+  tokensUsed: number | null;
+  timeUsedSeconds: number | null;
+  createdAt: string | null;
+  updatedAt: string | null;
 }
 
 export interface ThreadSessionState {

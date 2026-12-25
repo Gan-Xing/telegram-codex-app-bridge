@@ -30,6 +30,8 @@ import type {
   ReasoningEffortValue,
   SandboxModeValue,
   ServiceTierValue,
+  ThreadGoal,
+  ThreadGoalStatus,
   ThreadSessionState,
   ThreadStatusKind,
 } from '../types.js';
@@ -304,6 +306,42 @@ export class CodexAppClient extends EventEmitter {
     await openUrl(url, this.platform);
   }
 
+  async getGoal(threadId: string): Promise<ThreadGoal | null> {
+    const result = await this.request('thread/goal/get', { threadId });
+    return mapThreadGoalOrNull(result);
+  }
+
+  async setGoal(options: {
+    threadId: string;
+    objective?: string | null;
+    status?: ThreadGoalStatus | null;
+    tokenBudget?: number | null;
+  }): Promise<ThreadGoal> {
+    const result = await this.request('thread/goal/set', {
+      threadId: options.threadId,
+      objective: options.objective ?? null,
+      status: options.status ?? null,
+      tokenBudget: options.tokenBudget ?? null,
+    });
+    const goal = mapThreadGoalOrNull(result);
+    if (!goal) {
+      throw new Error('thread/goal/set returned an empty goal');
+    }
+    return goal;
+  }
+
+  async clearGoal(threadId: string): Promise<boolean> {
+    const result = await this.request('thread/goal/clear', { threadId });
+    if (typeof result === 'boolean') {
+      return result;
+    }
+    if (result && typeof result === 'object') {
+      const cleared = (result as any).cleared ?? (result as any).ok;
+      return typeof cleared === 'boolean' ? cleared : true;
+    }
+    return true;
+  }
+
   async respond(requestId: string | number, result: unknown): Promise<void> {
     this.send({ jsonrpc: '2.0', id: requestId, result });
   }
@@ -568,6 +606,18 @@ function firstString(...values: unknown[]): string | null {
   return null;
 }
 
+function optionalString(value: unknown): string | null {
+  if (typeof value === 'string' && value.trim()) {
+    return value;
+  }
+  return null;
+}
+
+function optionalFiniteNumber(value: unknown): number | null {
+  const number = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
 async function reservePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -642,6 +692,45 @@ function mapThreadSessionState(raw: any): ThreadSessionState {
     reasoningEffort: raw.reasoningEffort === null ? null : String(raw.reasoningEffort) as ReasoningEffortValue,
     cwd: String(raw.cwd),
   };
+}
+
+function mapThreadGoalOrNull(raw: any): ThreadGoal | null {
+  const goal = raw?.goal ?? raw?.threadGoal ?? raw?.data ?? raw;
+  if (!goal || typeof goal !== 'object') {
+    return null;
+  }
+  const threadId = firstString(goal.threadId, goal.thread_id);
+  if (!threadId) {
+    return null;
+  }
+  const status = mapThreadGoalStatus(goal.status);
+  if (!status) {
+    throw new Error(`Unsupported thread goal status: ${String(goal.status)}`);
+  }
+  return {
+    threadId,
+    objective: typeof goal.objective === 'string' ? goal.objective : '',
+    status,
+    tokenBudget: optionalFiniteNumber(goal.tokenBudget ?? goal.token_budget),
+    tokensUsed: optionalFiniteNumber(goal.tokensUsed ?? goal.tokens_used),
+    timeUsedSeconds: optionalFiniteNumber(goal.timeUsedSeconds ?? goal.time_used_seconds),
+    createdAt: optionalString(goal.createdAt ?? goal.created_at),
+    updatedAt: optionalString(goal.updatedAt ?? goal.updated_at),
+  };
+}
+
+function mapThreadGoalStatus(value: unknown): ThreadGoalStatus | null {
+  if (
+    value === 'active'
+    || value === 'paused'
+    || value === 'blocked'
+    || value === 'usageLimited'
+    || value === 'budgetLimited'
+    || value === 'complete'
+  ) {
+    return value;
+  }
+  return null;
 }
 
 function mapModel(raw: any): ModelInfo {

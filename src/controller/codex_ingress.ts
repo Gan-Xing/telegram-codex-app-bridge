@@ -4,6 +4,7 @@ import type { Logger } from '../logger.js';
 import type { BridgeStore } from '../store/database.js';
 import { normalizeTurnActivityEvent } from './activity.js';
 import type { ApprovalInputCoordinator } from './approval_input.js';
+import type { GoalCoordinator } from './goal.js';
 import type { GuidedPlanCoordinator } from './guided_plan.js';
 import type { SettingsCoordinator } from './settings.js';
 import type { TurnExecutionCoordinator } from './turn_execution.js';
@@ -19,6 +20,7 @@ interface CodexIngressHost {
   app: EngineProvider;
   turns: TurnRegistry;
   approvalsAndInputs: ApprovalInputCoordinator;
+  goals: GoalCoordinator;
   guidedPlans: GuidedPlanCoordinator;
   turnExecution: TurnExecutionCoordinator;
   turnLifecycle: Pick<TurnLifecycleCoordinator, 'abandonTurnsByProfile'>;
@@ -78,6 +80,14 @@ export class CodexIngressRouter {
           return;
         }
         await this.host.turnExecution.syncTurnPlan(active, params);
+        return;
+      }
+      case 'thread/goal/updated': {
+        await this.host.goals.handleGoalUpdated(notification.params);
+        return;
+      }
+      case 'thread/goal/cleared': {
+        await this.host.goals.handleGoalCleared(notification.params);
         return;
       }
       case 'item/plan/delta': {

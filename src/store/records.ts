@@ -15,6 +15,21 @@ export interface ThreadHistoryPreviewRecord {
   updatedAt: number;
 }
 
+export interface ThreadGoalCardRecord {
+  scopeId: string;
+  providerProfileId: string;
+  threadId: string;
+  messageId: number | null;
+  objective: string | null;
+  status: string | null;
+  tokenBudget: number | null;
+  tokensUsed: number | null;
+  timeUsedSeconds: number | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  renderedAt: number;
+}
+
 export interface HistoricalCleanupOptions {
   maxResolvedAgeMs: number;
   maxResolvedPlanSessionsPerChat: number;

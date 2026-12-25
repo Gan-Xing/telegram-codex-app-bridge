@@ -20,6 +20,8 @@ test('getTelegramCommands returns localized descriptions', () => {
   assert.equal(getTelegramCommands('zh').find((entry) => entry.command === 'fast')?.description, '快档');
   assert.equal(getTelegramCommands('en').find((entry) => entry.command === 'mode')?.description, 'Mode settings');
   assert.equal(getTelegramCommands('en').find((entry) => entry.command === 'reconnect')?.description, 'Reconnect session');
+  assert.equal(getTelegramCommands('en').find((entry) => entry.command === 'goal')?.description, 'View or set Codex goal');
+  assert.equal(getTelegramCommands('zh').find((entry) => entry.command === 'goal')?.description, '查看或设置 Codex 目标');
   assert.equal(getTelegramCommands('zh').find((entry) => entry.command === 'restart')?.description, '重启桥接服务');
   assert.equal(getTelegramCommands('fr').find((entry) => entry.command === 'models')?.description, 'Parametres du modele');
   assert.equal(getTelegramCommands('fr').find((entry) => entry.command === 'restart')?.description, 'Redemarrer le bridge');

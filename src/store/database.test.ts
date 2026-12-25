@@ -57,6 +57,47 @@ test('BridgeStore isolates bindings and settings per active provider profile', (
   });
 });
 
+test('BridgeStore persists Telegram goal cards per provider profile', () => {
+  withStore((store) => {
+    store.saveGoalCard({
+      scopeId: 'chat-1',
+      providerProfileId: 'openai-native',
+      threadId: 'thread-1',
+      messageId: 101,
+      objective: 'Ship goal support',
+      status: 'active',
+      tokenBudget: 1000,
+      tokensUsed: 10,
+      timeUsedSeconds: 5,
+      createdAt: '2026-07-09T00:00:00.000Z',
+      updatedAt: '2026-07-09T00:00:05.000Z',
+      renderedAt: 123,
+    });
+    store.saveGoalCard({
+      scopeId: 'chat-1',
+      providerProfileId: 'cliproxy',
+      threadId: 'thread-1',
+      messageId: 202,
+      objective: 'Other profile goal',
+      status: 'paused',
+      tokenBudget: null,
+      tokensUsed: null,
+      timeUsedSeconds: null,
+      createdAt: null,
+      updatedAt: null,
+      renderedAt: 456,
+    });
+
+    assert.equal(store.getGoalCard('chat-1', 'openai-native', 'thread-1')?.messageId, 101);
+    assert.equal(store.getGoalCard('chat-1', 'cliproxy', 'thread-1')?.messageId, 202);
+    assert.equal(store.findGoalCardByThreadId('thread-1', 'cliproxy')?.objective, 'Other profile goal');
+
+    store.removeGoalCard('chat-1', 'openai-native', 'thread-1');
+    assert.equal(store.getGoalCard('chat-1', 'openai-native', 'thread-1'), null);
+    assert.equal(store.getGoalCard('chat-1', 'cliproxy', 'thread-1')?.messageId, 202);
+  });
+});
+
 test('BridgeStore caches thread lists and pending approvals', () => {
   withStore((store) => {
     store.cacheThreadList('chat-2', [

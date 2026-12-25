@@ -18,6 +18,7 @@ The runtime model is fixed:
 - Separate Codex and Gemini instances on the same host
 - Sticky chat/topic binding, queued follow-ups, staged attachments, and restart-safe recovery
 - Guided plan flow for Codex bots with confirm-or-revise gating
+- Native Codex Goal control from Telegram with `/goal`
 - Provider-aware `/help`, `/status`, `/settings`, and slash-command registration
 - User-service deployment for Linux (`systemd --user`), macOS (`launchd`), and Windows (`WinSW`)
 
@@ -32,6 +33,7 @@ Both engines share the same Telegram shell, but the capabilities are intentional
 | Queue and interrupt | Yes | Yes |
 | `/threads` and `/open` | Yes | No |
 | `/reveal` into local desktop host | Yes | No |
+| Native `/goal` control | Yes | No |
 | Guided plan mode | Full | No |
 | Approval controls | Full | No |
 | Rate-limit snapshot in `/status` | Yes | No |
@@ -241,6 +243,7 @@ Codex-only commands:
 - `/permissions`
 - `/mode`
 - `/plan`
+- `/goal`
 - `/reconnect`
 - `/reveal`
 - `/tier`
@@ -258,6 +261,17 @@ Codex bots can run a Telegram-adapted guided plan loop:
 5. Recover pending plan/input/approval cards after restart.
 
 Gemini bots do not expose this flow in v1.
+
+## Codex Goal flow
+
+Codex bots can manage the native Codex app-server goal for the current thread:
+
+- `/goal` shows the current thread goal.
+- `/goal <objective>` sets an active goal. If no thread is bound yet, the bridge starts a new thread first.
+- `/goal edit <objective>` updates the objective.
+- `/goal pause`, `/goal resume`, and `/goal clear` update the upstream Codex goal.
+
+Goal state comes from Codex app-server. The bridge only caches the Telegram card message id so updates such as `thread/goal/updated` and `thread/goal/cleared` can refresh the visible card. Keep goal objectives under 4000 characters; put longer instructions in a file and reference that path from the objective.
 
 ## Attachments
 
@@ -296,7 +310,8 @@ Extra Codex checks:
 1. `/threads` and `/open` work.
 2. `/mode` enters plan mode.
 3. Guided plan confirmation, revise, and cancel all work.
-4. `/reconnect` refreshes the Codex session.
+4. `/goal <objective>`, `/goal pause`, `/goal resume`, and `/goal clear` work.
+5. `/reconnect` refreshes the Codex session.
 
 Extra Gemini checks:
 

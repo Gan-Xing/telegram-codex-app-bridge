@@ -14,6 +14,8 @@ import type {
   ReasoningEffortValue,
   SandboxModeValue,
   ServiceTierValue,
+  ThreadGoal,
+  ThreadGoalStatus,
 } from '../types.js';
 import type { ResolvedAccessMode } from './access.js';
 
@@ -52,6 +54,52 @@ export interface ThreadHistoryPreviewTurn {
   userText: string | null;
   assistantText: string | null;
   status: ThreadHistoryPreviewStatus;
+}
+
+export function formatGoalMessage(locale: AppLocale, goal: ThreadGoal): string {
+  const usageLines = formatGoalUsageLines(locale, goal);
+  return [
+    t(locale, 'goal_title'),
+    t(locale, 'goal_status', { value: escapeTelegramHtml(formatGoalStatusLabel(locale, goal.status)) }),
+    t(locale, 'goal_thread', { value: escapeTelegramHtml(goal.threadId) }),
+    '',
+    t(locale, 'goal_objective', { value: escapeTelegramHtml(goal.objective || t(locale, 'empty')) }),
+    ...(usageLines.length > 0 ? ['', ...usageLines] : []),
+    goal.updatedAt ? t(locale, 'goal_updated_at', { value: escapeTelegramHtml(formatGoalTimestamp(goal.updatedAt)) }) : null,
+  ].filter(Boolean).join('\n');
+}
+
+export function buildGoalKeyboard(locale: AppLocale, goal: ThreadGoal, providerProfileId: string): InlineButton[][] {
+  const encodedProfile = encodeURIComponent(providerProfileId);
+  const encodedThread = encodeURIComponent(goal.threadId);
+  const rows: InlineButton[][] = [];
+  if (goal.status === 'active') {
+    rows.push([{ text: t(locale, 'button_goal_pause'), callback_data: `goal:${encodedProfile}:${encodedThread}:pause` }]);
+  } else if (goal.status !== 'complete') {
+    rows.push([{ text: t(locale, 'button_goal_resume'), callback_data: `goal:${encodedProfile}:${encodedThread}:resume` }]);
+  }
+  rows.push([
+    { text: t(locale, 'button_goal_refresh'), callback_data: `goal:${encodedProfile}:${encodedThread}:refresh` },
+    { text: t(locale, 'button_goal_clear'), callback_data: `goal:${encodedProfile}:${encodedThread}:clear` },
+  ]);
+  return rows;
+}
+
+export function formatGoalStatusLabel(locale: AppLocale, status: ThreadGoalStatus): string {
+  switch (status) {
+    case 'active':
+      return t(locale, 'goal_status_active');
+    case 'paused':
+      return t(locale, 'goal_status_paused');
+    case 'blocked':
+      return t(locale, 'goal_status_blocked');
+    case 'usageLimited':
+      return t(locale, 'goal_status_usage_limited');
+    case 'budgetLimited':
+      return t(locale, 'goal_status_budget_limited');
+    case 'complete':
+      return t(locale, 'goal_status_complete');
+  }
 }
 
 export function formatThreadsMessage(
@@ -790,6 +838,42 @@ function formatStatusLabel(locale: AppLocale, status: AppThread['status']): stri
   if (status === 'active') return t(locale, 'status_active');
   if (status === 'systemError') return t(locale, 'status_error');
   return '';
+}
+
+function formatGoalUsageLines(locale: AppLocale, goal: ThreadGoal): string[] {
+  const lines: string[] = [];
+  if (goal.tokensUsed !== null || goal.tokenBudget !== null) {
+    const tokens = goal.tokenBudget !== null
+      ? `${goal.tokensUsed ?? 0} / ${goal.tokenBudget}`
+      : String(goal.tokensUsed ?? 0);
+    lines.push(t(locale, 'goal_usage_tokens', { value: tokens }));
+  }
+  if (goal.timeUsedSeconds !== null) {
+    lines.push(t(locale, 'goal_usage_time', { value: formatDuration(locale, goal.timeUsedSeconds) }));
+  }
+  return lines;
+}
+
+function formatGoalTimestamp(value: string): string {
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : value;
+}
+
+function formatDuration(locale: AppLocale, seconds: number): string {
+  const safeSeconds = Math.max(0, Math.floor(seconds));
+  if (safeSeconds < 60) {
+    return locale === 'zh' ? `${safeSeconds}秒` : `${safeSeconds}s`;
+  }
+  if (safeSeconds < 3600) {
+    const minutes = Math.floor(safeSeconds / 60);
+    return locale === 'zh' ? `${minutes}分钟` : `${minutes}m`;
+  }
+  const hours = Math.floor(safeSeconds / 3600);
+  const minutes = Math.floor((safeSeconds % 3600) / 60);
+  if (locale === 'zh') {
+    return minutes > 0 ? `${hours}小时${minutes}分钟` : `${hours}小时`;
+  }
+  return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
 }
 
 function formatCwd(locale: AppLocale, cwd: string | null): string {

@@ -10,6 +10,7 @@ import { AttachmentBatchCoordinator } from './attachment_batch.js';
 import { ApprovalInputCoordinator } from './approval_input.js';
 import { BridgeRuntime, RuntimeStatusStore, ThreadAttachmentRegistry, ScopeLockRegistry, TurnRegistry, notifyAsyncError } from './bridge_runtime.js';
 import { CodexIngressRouter } from './codex_ingress.js';
+import { GoalCoordinator } from './goal.js';
 import { GuidedPlanCoordinator } from './guided_plan.js';
 import { SettingsCoordinator } from './settings.js';
 import { ServiceControlCoordinator } from './service_control.js';
@@ -37,6 +38,7 @@ export interface BridgeComposition {
   attachmentBatches: AttachmentBatchCoordinator;
   threadPanels: ThreadPanelCoordinator;
   approvalsAndInputs: ApprovalInputCoordinator;
+  goals: GoalCoordinator;
   guidedPlans: GuidedPlanCoordinator;
   turnRendering: TurnRenderingCoordinator;
   statusPreview: StatusPreviewCoordinator;
@@ -406,11 +408,22 @@ export function createBridgeComposition(
     },
   });
 
+  const goals = new GoalCoordinator({
+    store,
+    logger,
+    app,
+    sessions,
+    messages,
+    localeForChat: (scopeId) => localeForChat(scopeId),
+    answerCallback: (callbackQueryId, text) => bot.answerCallback(callbackQueryId, text),
+  });
+
   const telegramRouter = new TelegramIngressRouter({
     config,
     store,
     turns: activeTurns,
     approvalsAndInputs,
+    goals,
     guidedPlans: refs.guidedPlans,
     attachmentBatches,
     threadPanels,
@@ -442,6 +455,7 @@ export function createBridgeComposition(
     app,
     turns: activeTurns,
     approvalsAndInputs,
+    goals,
     guidedPlans: refs.guidedPlans,
     turnExecution: refs.turnExecution,
     turnLifecycle,
@@ -463,6 +477,7 @@ export function createBridgeComposition(
     threadPanels,
     attachmentBatches,
     approvalsAndInputs,
+    goals,
     guidedPlans: refs.guidedPlans,
     turnRendering: refs.turnRendering,
     statusPreview,
