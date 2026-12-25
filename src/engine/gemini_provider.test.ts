@@ -19,6 +19,24 @@ function createProvider(config: {
   }, new Logger('error', path.join(os.tmpdir(), 'telegram-gemini-provider.test.log')));
 }
 
+test('read-only Gemini turns cannot inherit automatic write approval', async () => {
+  const provider = createProvider({ geminiDefaultModel: null, geminiModelAllowlist: [] });
+  const modes: string[] = [];
+  (provider as any).client.run = ({ approvalMode }: { approvalMode: string }) => {
+    modes.push(approvalMode);
+    return { cancel() {} };
+  };
+  for (const sandboxMode of ['read-only', 'workspace-write'] as const) {
+    await provider.startTurn({
+      threadId: 'gemini-local-test', input: [], approvalPolicy: 'never', sandboxMode,
+      cwd: null, model: null, serviceTier: null, effort: null, collaborationMode: null,
+      geminiApprovalMode: 'yolo', developerInstructions: null,
+    });
+  }
+  assert.deepEqual(modes, ['plan', 'yolo']);
+  await provider.stop();
+});
+
 test('listModels falls back to the built-in Gemini catalog when allowlist is empty', async () => {
   const provider = createProvider({
     geminiDefaultModel: null,

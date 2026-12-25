@@ -1336,20 +1336,24 @@ function buildOpenCodePermissionRules(
   approvalPolicy: StartThreadOptions['approvalPolicy'],
   sandboxMode: StartThreadOptions['sandboxMode'],
 ): Array<{ permission: string; pattern: string; action: 'allow' | 'deny' | 'ask' }> {
-  if (sandboxMode === 'danger-full-access' || approvalPolicy === 'never') {
+  if (sandboxMode === 'danger-full-access' && approvalPolicy === 'never') {
     return [{ permission: '*', pattern: '*', action: 'allow' }];
   }
-  if (sandboxMode === 'read-only') {
+  const noPrompts = approvalPolicy === 'never';
+  if (sandboxMode === 'read-only' || noPrompts) {
+    // Do not implicitly approve arbitrary plugins, nested agents, or shell
+    // commands when the session is restricted and cannot request access.
     return [
-      { permission: '*', pattern: '*', action: 'allow' },
-      { permission: 'edit', pattern: '*', action: 'deny' },
-      { permission: 'bash', pattern: '*', action: 'deny' },
-      { permission: 'task', pattern: '*', action: 'ask' },
-      { permission: 'external_directory', pattern: '*', action: 'deny' },
+      { permission: '*', pattern: '*', action: 'deny' },
+      { permission: 'read', pattern: '*', action: 'allow' },
+      { permission: 'read', pattern: '*.env', action: noPrompts ? 'deny' : 'ask' },
+      { permission: 'read', pattern: '*.env.*', action: noPrompts ? 'deny' : 'ask' },
+      { permission: 'read', pattern: '*.env.example', action: 'allow' },
+      { permission: 'glob', pattern: '*', action: 'allow' },
+      { permission: 'grep', pattern: '*', action: 'allow' },
     ];
   }
   return [
-    { permission: '*', pattern: '*', action: 'allow' },
     { permission: 'edit', pattern: '*', action: 'ask' },
     { permission: 'bash', pattern: '*', action: 'ask' },
     { permission: 'task', pattern: '*', action: 'ask' },
@@ -1362,22 +1366,14 @@ function openCodePermissionRulesEqual(
   left: readonly OpenCodePermissionRule[] | null | undefined,
   right: readonly OpenCodePermissionRule[] | null | undefined,
 ): boolean {
-  return JSON.stringify(normalizeOpenCodePermissionRules(left)) === JSON.stringify(normalizeOpenCodePermissionRules(right));
-}
-
-function normalizeOpenCodePermissionRules(
-  rules: readonly OpenCodePermissionRule[] | null | undefined,
-): OpenCodePermissionRule[] {
-  return [...(rules ?? [])]
-    .map((entry) => ({
-      permission: entry.permission,
-      pattern: entry.pattern,
-      action: entry.action,
-    }))
-    .sort((left, right) =>
-      left.permission.localeCompare(right.permission)
-      || left.pattern.localeCompare(right.pattern)
-      || left.action.localeCompare(right.action));
+  // OpenCode applies the last matching rule. Sorting would make a trailing
+  // wildcard grant look equivalent to a leading default plus restrictions.
+  const current = left ?? [];
+  const expected = right ?? [];
+  return current.length === expected.length && current.every((rule, index) => {
+    const other = expected[index]!;
+    return rule.permission === other.permission && rule.pattern === other.pattern && rule.action === other.action;
+  });
 }
 
 function buildApprovalParams(request: OpenCodePermissionRequest, active: OpenCodeActiveTurn): Record<string, unknown> {

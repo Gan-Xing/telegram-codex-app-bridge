@@ -86,6 +86,15 @@ test('resolveClaudePermissionModeForAccess maps read-only to plan mode', () => {
   }), 'plan');
 });
 
+test('Claude only bypasses permissions for explicit full access without prompts', () => {
+  const mode = (sandboxMode: 'read-only' | 'workspace-write' | 'danger-full-access', approvalPolicy: string) =>
+    resolveClaudePermissionModeForAccess({ sandboxMode, approvalPolicy, fallbackMode: 'bypassPermissions' });
+  assert.equal(mode('read-only', 'never'), 'plan');
+  assert.equal(mode('workspace-write', 'never'), 'dontAsk');
+  assert.equal(mode('danger-full-access', 'on-request'), 'default');
+  assert.equal(mode('danger-full-access', 'never'), 'bypassPermissions');
+});
+
 test('resolveClaudePermissionModeForAccess keeps standard fallback modes for default access', () => {
   assert.equal(resolveClaudePermissionModeForAccess({
     approvalPolicy: 'on-request',

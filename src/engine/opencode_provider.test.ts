@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import type { AppConfig } from '../config.js';
 import { Logger } from '../logger.js';
+import type { OpenCodePermissionRule } from '../opencode_api/client.js';
 import { createOpenCodeEngineProvider } from './opencode_provider.js';
 
 function makeConfig(): Pick<
@@ -288,6 +289,44 @@ test('opencode provider creates sessions with permission rules at thread creatio
     parentID: undefined,
   });
   assert.equal(session.thread.threadId, 'session-1');
+});
+
+test('OpenCode never elevates restricted sandboxes or reuses reordered wildcard grants', async () => {
+  const provider = createOpenCodeEngineProvider(
+    makeConfig(),
+    new Logger('error', path.join(os.tmpdir(), 'telegram-opencode-provider-test.log')),
+  );
+  const internal = provider as any;
+  const rules: OpenCodePermissionRule[][] = [];
+  internal.client.createSession = async (directory: string, title: string | null, permission: OpenCodePermissionRule[]) => {
+    rules.push(permission);
+    return { id: 'session-' + rules.length, directory, title, permission, time: { created: 1, updated: 1 } };
+  };
+  internal.ensureSessionRecord = async (session: unknown) => ({ session, status: 'idle' });
+  for (const sandboxMode of ['read-only', 'workspace-write', 'danger-full-access'] as const) {
+    const approvalPolicy = sandboxMode === 'danger-full-access' ? 'on-request' : 'never';
+    await provider.startThread({ cwd: null, sandboxMode, approvalPolicy, model: null, serviceTier: null });
+    const permission = rules.at(-1)!;
+    const expected = approvalPolicy === 'never' ? 'deny' : 'ask';
+    for (const tool of ['edit', 'bash', 'external_directory', 'task']) {
+      assert.equal(permission.findLast(rule => rule.permission === tool || rule.permission === '*')?.action, expected);
+    }
+    if (approvalPolicy === 'never') {
+      assert.equal(permission.find(rule => rule.permission === 'read' && rule.pattern === '*')?.action, 'allow');
+      assert.equal(permission.find(rule => rule.permission === 'read' && rule.pattern === '*.env')?.action, 'deny');
+      assert.equal(permission.find(rule => rule.permission === '*')?.action, 'deny');
+    }
+  }
+  await provider.startThread({
+    cwd: null, sandboxMode: 'read-only', approvalPolicy: 'on-request', model: null, serviceTier: null,
+  });
+  const policy = rules.at(-1)!;
+  assert.equal(policy.find(rule => rule.permission === '*')?.action, 'deny');
+  assert.equal(policy.find(rule => rule.permission === 'read' && rule.pattern === '*.env')?.action, 'ask');
+  const record = { session: { id: 'old', permission: [...policy].reverse() } };
+  const updated = await internal.ensureSessionPermission(record, policy);
+  assert.notEqual(updated.session.id, 'old');
+  assert.equal(await internal.ensureSessionPermission(updated, policy), updated);
 });
 
 test('opencode provider recreates session when existing permission rules do not match', async () => {

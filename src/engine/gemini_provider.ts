@@ -240,7 +240,9 @@ export class GeminiEngineProvider extends EventEmitter implements EngineProvider
       model,
       resumeSessionId,
       includeDirectories: this.config.geminiIncludeDirectories,
-      approvalMode: resolveGeminiApprovalMode(options.geminiApprovalMode, options.collaborationMode),
+      approvalMode: options.sandboxMode === 'read-only'
+        ? 'plan'
+        : resolveGeminiApprovalMode(options.geminiApprovalMode, options.collaborationMode),
       timeoutMs: this.config.geminiHeadlessTimeoutMs,
     }, {
       onStdoutLine: (line) => {

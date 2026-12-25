@@ -833,11 +833,12 @@ export function resolveClaudePermissionModeForAccess(options: {
   sandboxMode: StartTurnOptions['sandboxMode'];
   fallbackMode: NonNullable<AppConfig['claudePermissionMode']>;
 }): NonNullable<AppConfig['claudePermissionMode']> {
-  if (options.sandboxMode === 'danger-full-access' || options.approvalPolicy === 'never') {
-    return 'bypassPermissions';
-  }
   if (options.sandboxMode === 'read-only') {
     return 'plan';
+  }
+  // "Never ask" is not permission to bypass the configured sandbox.
+  if (options.approvalPolicy === 'never') {
+    return options.sandboxMode === 'danger-full-access' ? 'bypassPermissions' : 'dontAsk';
   }
   if (options.fallbackMode === 'acceptEdits' || options.fallbackMode === 'auto' || options.fallbackMode === 'dontAsk') {
     return options.fallbackMode;
