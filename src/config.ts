@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import dotenv from 'dotenv';
 import type { LogLevel } from './logger.js';
+import { parseReasoningEffort } from './model_options.js';
 import { detectPlatformCapabilities, getCommandLookupProgram, type PlatformCapabilities } from './platform/capabilities.js';
 import type { ApprovalPolicyValue, ModelInfo, ReasoningEffortValue, SandboxModeValue } from './types.js';
 
@@ -444,24 +445,6 @@ function parseReasoningEffortList(value: unknown): ReasoningEffortValue[] {
     efforts.push(normalized);
   }
   return efforts;
-}
-
-function parseReasoningEffort(value: unknown): ReasoningEffortValue | null {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const normalized = value.trim().toLowerCase();
-  if (
-    normalized === 'none'
-    || normalized === 'minimal'
-    || normalized === 'low'
-    || normalized === 'medium'
-    || normalized === 'high'
-    || normalized === 'xhigh'
-  ) {
-    return normalized;
-  }
-  return null;
 }
 
 function parseLogLevel(value: string): LogLevel {

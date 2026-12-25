@@ -9,7 +9,7 @@ export type AppLocale = 'en' | 'zh' | 'fr';
 export type ApprovalPolicyValue = 'on-request' | 'on-failure' | 'never' | 'untrusted';
 export type SandboxModeValue = 'read-only' | 'workspace-write' | 'danger-full-access';
 export type AccessPresetValue = 'read-only' | 'default' | 'full-access';
-export type ReasoningEffortValue = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+export type ReasoningEffortValue = string;
 export type ServiceTierValue = 'fast' | 'flex';
 export type CollaborationModeValue = 'default' | 'plan';
 export type GeminiApprovalModeValue = 'default' | 'auto_edit' | 'yolo' | 'plan';
@@ -130,6 +130,7 @@ export interface ModelInfo {
   isDefault: boolean;
   supportedReasoningEfforts: ReasoningEffortValue[];
   defaultReasoningEffort: ReasoningEffortValue;
+  supportedServiceTiers?: ServiceTierValue[];
   supportedVariants?: string[];
   variantReasoningEfforts?: Record<string, ReasoningEffortValue | null>;
 }

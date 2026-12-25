@@ -245,7 +245,8 @@ const EN_MESSAGES = {
     effort_adjusted_model: 'Effort {effort} is not supported by {model}, so it was adjusted.',
     effort_change_blocked: 'Cannot change reasoning effort while a turn is active. Use /interrupt or wait.',
     effort_reset: 'Configured effort reset to server default.',
-    usage_effort: 'Usage: /effort <none|minimal|low|medium|high|xhigh|default>\nOr just use /models and tap buttons.',
+    usage_effort: 'Usage: /effort <level> or /effort default. See /models for available levels, including max, ultra and persistent on supported models.',
+    tier_not_supported_by_model: 'This service tier is not listed for this model. See /models for available tiers.',
     model_does_not_support_effort: '{model} does not support {effort}.\nSupported: {supported}',
     effort_configured: 'Configured effort: {effort}',
     tier_change_blocked: 'Cannot change service tier while a turn is active. Use /interrupt or wait.',
@@ -830,7 +831,8 @@ const ZH_MESSAGES = {
     effort_adjusted_model: '{model} 不支持 {effort}，所以已自动调整推理强度。',
     effort_change_blocked: '当前有回复在进行中，暂时不能切换推理强度。请先等待，或使用 /interrupt。',
     effort_reset: '推理强度已重置为服务端默认值。',
-    usage_effort: '用法：/effort <none|minimal|low|medium|high|xhigh|default>\n或者直接使用 /models 点按钮。',
+    usage_effort: '用法：/effort <强度> 或 /effort default。可用强度见 /models，部分模型支持 max、ultra 和 persistent。',
+    tier_not_supported_by_model: '当前模型没有列出这个服务档位。请通过 /models 查看可用档位。',
     model_does_not_support_effort: '{model} 不支持 {effort}。\n支持的强度：{supported}',
     effort_configured: '已配置推理强度：{effort}',
     tier_change_blocked: '当前有回复在进行中，暂时不能切换服务档位。请先等待，或使用 /interrupt。',
@@ -1174,6 +1176,8 @@ const ZH_MESSAGES = {
 
 const FR_MESSAGES = {
   ...EN_MESSAGES,
+  usage_effort: 'Utilisez /effort <niveau> ou /effort default. Les niveaux disponibles sont indiqués dans /models.',
+  tier_not_supported_by_model: 'Ce niveau de service n’est pas proposé pour ce modèle. Consultez /models.',
   yes: 'oui',
   no: 'non',
   none: 'aucun',

@@ -39,6 +39,7 @@ import { getDesktopOpenSupport } from '../platform/capabilities.js';
 import { spawnCommand } from '../process/spawn_command.js';
 import { buildThreadDeepLink, openUrl } from './deeplink.js';
 import { sanitizeAssistantText } from '../assistant_text.js';
+import { parseReasoningEffort, parseServiceTier } from '../model_options.js';
 
 export type {
   EngineNotification as JsonRpcNotification,
@@ -758,8 +759,8 @@ function mapThreadSessionState(raw: any): ThreadSessionState {
     thread: mapThread(raw.thread),
     model: String(raw.model),
     modelProvider: String(raw.modelProvider),
-    serviceTier: raw.serviceTier === null ? null : String(raw.serviceTier) as ServiceTierValue,
-    reasoningEffort: raw.reasoningEffort === null ? null : String(raw.reasoningEffort) as ReasoningEffortValue,
+    serviceTier: parseServiceTier(raw.serviceTier),
+    reasoningEffort: parseReasoningEffort(raw.reasoningEffort),
     cwd: String(raw.cwd),
   };
 }
@@ -804,19 +805,24 @@ function mapThreadGoalStatus(value: unknown): ThreadGoalStatus | null {
 }
 
 function mapModel(raw: any): ModelInfo {
-  const efforts = Array.isArray(raw.supportedReasoningEfforts)
+  const efforts: ReasoningEffortValue[] = Array.isArray(raw.supportedReasoningEfforts)
     ? raw.supportedReasoningEfforts
-        .map((entry: any) => entry?.reasoningEffort)
-        .filter((value: unknown): value is ReasoningEffortValue => typeof value === 'string')
+        .map((entry: any) => parseReasoningEffort(entry?.reasoningEffort ?? entry))
+        .filter((value: ReasoningEffortValue | null) => value !== null)
     : [];
+  const tiers: ServiceTierValue[] | null = Array.isArray(raw.serviceTiers)
+    ? raw.serviceTiers.map((entry: any) => parseServiceTier(entry?.id ?? entry))
+      .filter((value: ServiceTierValue | null) => value !== null)
+    : null;
   return {
     id: String(raw.id),
     model: String(raw.model),
     displayName: String(raw.displayName || raw.model),
     description: String(raw.description || ''),
     isDefault: Boolean(raw.isDefault),
-    supportedReasoningEfforts: efforts,
-    defaultReasoningEffort: String(raw.defaultReasoningEffort) as ReasoningEffortValue,
+    supportedReasoningEfforts: [...new Set(efforts)],
+    defaultReasoningEffort: parseReasoningEffort(raw.defaultReasoningEffort) ?? efforts[0] ?? 'none',
+    ...(tiers && { supportedServiceTiers: [...new Set(tiers)] }),
   };
 }
 

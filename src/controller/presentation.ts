@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { BridgeEngineValue } from '../config.js';
 import { t } from '../i18n.js';
+export { normalizeRequestedEffort } from '../model_options.js';
 import { parseTelegramScopeId } from '../telegram/scope.js';
 import type {
   AccessPresetValue,
@@ -553,7 +554,10 @@ export function buildModelSettingsKeyboard(
     ...chunkButtons(modelButtons, 2),
     ...(showEffort ? chunkButtons(effortButtons, 3) : []),
     ...chunkButtons(variantButtons, 3),
-    ...(showServiceTier ? [serviceTierButtons] : []),
+    ...(showServiceTier ? [serviceTierButtons.filter((button) =>
+      !effectiveModel?.supportedServiceTiers || button.callback_data === 'settings:tier:default'
+      || effectiveModel.supportedServiceTiers.some((tier) => button.callback_data === `settings:tier:${tier}`),
+    )] : []),
     [{
       text: t(locale, 'button_settings_home'),
       callback_data: 'settings:home',
@@ -665,21 +669,6 @@ export function resolveCurrentModel(models: ModelInfo[], currentModel: string | 
   return models.find(model => model.isDefault) ?? null;
 }
 
-export function normalizeRequestedEffort(value: string): ReasoningEffortValue | null {
-  const normalized = value.trim().toLowerCase();
-  if (
-    normalized === 'none'
-    || normalized === 'minimal'
-    || normalized === 'low'
-    || normalized === 'medium'
-    || normalized === 'high'
-    || normalized === 'xhigh'
-  ) {
-    return normalized;
-  }
-  return null;
-}
-
 export function normalizeRequestedModelVariant(value: string | null | undefined): string | null {
   const normalized = value?.trim();
   if (!normalized) {
@@ -697,7 +686,7 @@ export function normalizeRequestedServiceTier(value: string): ServiceTierValue |
   if (!normalized || normalized === 'auto' || normalized === 'default' || normalized === 'reset' || normalized === 'off') {
     return null;
   }
-  if (normalized === 'fast' || normalized === 'on') {
+  if (normalized === 'fast' || normalized === 'priority' || normalized === 'on') {
     return 'fast';
   }
   if (normalized === 'flex') {

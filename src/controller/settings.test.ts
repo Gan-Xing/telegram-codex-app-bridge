@@ -308,6 +308,42 @@ test('/fast sets service tier for the next turn', async () => {
   });
 });
 
+test('Codex effort commands and buttons follow the selected model catalog', async () => {
+  const app = makeApp({ models: [{
+    id: 'new-model', model: 'new-model', displayName: 'New', description: '', isDefault: true,
+    supportedReasoningEfforts: ['high', 'max', 'ultra', 'persistent', 'new-level'],
+    defaultReasoningEffort: 'high', supportedServiceTiers: ['fast'],
+  }, {
+    id: 'basic', model: 'basic', displayName: 'Basic', description: '', isDefault: false,
+    supportedReasoningEfforts: ['low'], defaultReasoningEffort: 'low', supportedServiceTiers: [],
+  }] });
+  await withComposition(async (c, store, bot) => {
+    const command = (name: string, value: string) => c.telegramRouter.handleCommand({ scopeId: 'chat-1' } as any, 'en', name, [value]);
+    const current = () => store.getChatSettings('chat-1');
+    await command('effort', 'MAX');
+    assert.equal(current()?.reasoningEffort, 'max');
+    await command('effort', 'ultra');
+    assert.equal(current()?.reasoningEffort, 'ultra');
+    await c.telegramRouter.handleCallback(makeCallback('settings:effort:persistent'));
+    assert.equal(current()?.reasoningEffort, 'persistent');
+    const keyboard = JSON.stringify(bot.edits.at(-1)?.keyboard);
+    assert.ok(keyboard.includes('settings:tier:fast') && !keyboard.includes('settings:tier:flex'));
+    await command('effort', 'new-level');
+    await command('effort', 'bogus');
+    assert.equal(current()?.reasoningEffort, 'new-level');
+    await command('tier', 'priority');
+    await command('tier', 'flex');
+    assert.equal(current()?.serviceTier, 'fast');
+    await command('model', 'basic');
+    assert.equal(current()?.serviceTier, null);
+    await command('effort', 'ultra');
+    await c.telegramRouter.handleCallback(makeCallback('settings:effort:persistent'));
+    await c.telegramRouter.handleCallback(makeCallback('settings:tier:fast'));
+    assert.equal(current()?.reasoningEffort, 'low');
+    assert.equal(current()?.serviceTier, null);
+  }, { app });
+});
+
 test('service tier changes are blocked while a turn is active', async () => {
   await withComposition(async (composition, store, bot) => {
     store.setChatSettings('chat-1', 'gpt-5', 'medium', 'en');

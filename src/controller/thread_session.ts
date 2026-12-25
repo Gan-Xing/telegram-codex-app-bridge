@@ -14,6 +14,7 @@ import {
   type TurnInput,
 } from '../engine/types.js';
 import { t } from '../i18n.js';
+import { parseReasoningEffort, parseServiceTier } from '../model_options.js';
 import type { Logger } from '../logger.js';
 import type { BridgeStore } from '../store/database.js';
 import {
@@ -333,9 +334,7 @@ export class ThreadSessionService {
         ? null
         : params.reasoning_effort === undefined
           ? current?.reasoningEffort ?? null
-          : params.reasoning_effort === null
-            ? null
-            : String(params.reasoning_effort) as ReasoningEffortValue,
+          : parseReasoningEffort(params.reasoning_effort),
       undefined,
       current?.modelVariant ?? null,
     );
@@ -345,9 +344,7 @@ export class ThreadSessionService {
         ? null
         : params.service_tier === undefined && params.serviceTier === undefined
           ? current?.serviceTier ?? null
-          : params.service_tier === null || params.serviceTier === null
-            ? null
-            : String(params.service_tier ?? params.serviceTier) as ServiceTierValue,
+          : parseServiceTier(params.service_tier ?? params.serviceTier),
     );
     this.host.updateStatus();
   }

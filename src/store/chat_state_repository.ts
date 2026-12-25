@@ -1,4 +1,5 @@
 import { DEFAULT_GUIDED_PLAN_PREFERENCES } from '../types.js';
+import { parseReasoningEffort, parseServiceTier } from '../model_options.js';
 import type {
   AccessPresetValue,
   AppLocale,
@@ -123,9 +124,9 @@ export class ChatStateRepository {
     return {
       chatId,
       model: row.model === null ? null : String(row.model),
-      reasoningEffort: row.reasoning_effort === null ? null : String(row.reasoning_effort) as ReasoningEffortValue,
+      reasoningEffort: parseReasoningEffort(row.reasoning_effort),
       modelVariant: row.model_variant === null ? null : String(row.model_variant),
-      serviceTier: row.service_tier === null ? null : String(row.service_tier) as ServiceTierValue,
+      serviceTier: parseServiceTier(row.service_tier),
       locale: row.locale === null ? null : String(row.locale) as AppLocale,
       accessPreset: row.access_preset === null ? null : String(row.access_preset) as AccessPresetValue,
       collaborationMode: row.collaboration_mode === null ? null : String(row.collaboration_mode) as CollaborationModeValue,

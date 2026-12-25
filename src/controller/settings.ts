@@ -237,6 +237,7 @@ export class SettingsCoordinator {
       const nextEffort = clampEffortToModel(defaultModel, settings?.reasoningEffort ?? null);
       const nextVariant = clampVariantToModel(defaultModel, settings?.modelVariant ?? null, nextEffort.effort);
       this.host.store.setChatSettings(scopeId, null, nextEffort.effort, undefined, nextVariant.variant);
+      this.resetUnsupportedTier(scopeId, defaultModel);
       const lines = [
         t(locale, 'model_reset'),
         t(locale, 'status_configured_effort', { value: nextEffort.effort ?? t(locale, 'server_default') }),
@@ -260,6 +261,7 @@ export class SettingsCoordinator {
     const nextEffort = clampEffortToModel(selected, settings?.reasoningEffort ?? null);
     const nextVariant = clampVariantToModel(selected, settings?.modelVariant ?? null, nextEffort.effort);
     this.host.store.setChatSettings(scopeId, selected.model, nextEffort.effort, undefined, nextVariant.variant);
+    this.resetUnsupportedTier(scopeId, selected);
     const lines = [
       t(locale, 'model_configured', { model: formatModelDisplayName(selected.model) ?? selected.model }),
       t(locale, 'status_configured_effort', { value: nextEffort.effort ?? t(locale, 'server_default') }),
@@ -305,12 +307,12 @@ export class SettingsCoordinator {
       ].join('\n'));
       return;
     }
-    const effort = normalizeRequestedEffort(raw);
+    const effort = normalizeRequestedEffort(raw, currentModel?.supportedReasoningEfforts);
     if (!effort) {
       await this.host.messages.sendMessage(scopeId, t(locale, 'usage_effort'));
       return;
     }
-    if (currentModel && currentModel.supportedReasoningEfforts.length > 0 && !currentModel.supportedReasoningEfforts.includes(effort)) {
+    if (currentModel && !currentModel.supportedReasoningEfforts.includes(effort)) {
       await this.host.messages.sendMessage(
         scopeId,
         t(locale, 'model_does_not_support_effort', {
@@ -418,6 +420,7 @@ export class SettingsCoordinator {
         const nextEffort = clampEffortToModel(defaultModel, settings?.reasoningEffort ?? null);
         const nextVariant = clampVariantToModel(defaultModel, settings?.modelVariant ?? null, nextEffort.effort);
         this.host.store.setChatSettings(scopeId, null, nextEffort.effort, undefined, nextVariant.variant);
+        this.resetUnsupportedTier(scopeId, defaultModel);
         await this.refreshModelSettingsPanel(scopeId, event.messageId, locale, models);
         await this.host.answerCallback(event.callbackQueryId, t(locale, 'using_server_default_model'));
         return;
@@ -430,6 +433,7 @@ export class SettingsCoordinator {
       const nextEffort = clampEffortToModel(selected, settings?.reasoningEffort ?? null);
       const nextVariant = clampVariantToModel(selected, settings?.modelVariant ?? null, nextEffort.effort);
       this.host.store.setChatSettings(scopeId, selected.model, nextEffort.effort, undefined, nextVariant.variant);
+      this.resetUnsupportedTier(scopeId, selected);
       await this.refreshModelSettingsPanel(scopeId, event.messageId, locale, models);
       await this.host.answerCallback(event.callbackQueryId, t(locale, 'callback_model', {
         model: formatModelDisplayName(selected.model) ?? selected.model,
@@ -440,6 +444,11 @@ export class SettingsCoordinator {
       const nextTier = normalizeRequestedServiceTier(value);
       if (nextTier === undefined) {
         await this.host.answerCallback(event.callbackQueryId, t(locale, 'unsupported_action'));
+        return;
+      }
+      const model = resolveCurrentModel(models, settings?.model ?? null);
+      if (nextTier && model?.supportedServiceTiers && !model.supportedServiceTiers.includes(nextTier)) {
+        await this.host.answerCallback(event.callbackQueryId, t(locale, 'tier_not_supported_by_model'));
         return;
       }
       this.host.store.setChatServiceTier(scopeId, nextTier);
@@ -479,13 +488,13 @@ export class SettingsCoordinator {
       await this.host.answerCallback(event.callbackQueryId, t(locale, 'using_default_effort'));
       return;
     }
-    const effort = normalizeRequestedEffort(value);
+    const currentModel = resolveCurrentModel(models, settings?.model ?? null);
+    const effort = normalizeRequestedEffort(value, currentModel?.supportedReasoningEfforts);
     if (!effort) {
       await this.host.answerCallback(event.callbackQueryId, t(locale, 'unknown_effort'));
       return;
     }
-    const currentModel = resolveCurrentModel(models, settings?.model ?? null);
-    if (currentModel && currentModel.supportedReasoningEfforts.length > 0 && !currentModel.supportedReasoningEfforts.includes(effort)) {
+    if (currentModel && !currentModel.supportedReasoningEfforts.includes(effort)) {
       await this.host.answerCallback(event.callbackQueryId, t(locale, 'effort_not_supported_by_model'));
       return;
     }
@@ -836,7 +845,22 @@ export class SettingsCoordinator {
     await this.host.answerCallback(event.callbackQueryId, result.callbackText);
   }
 
+  private resetUnsupportedTier(scopeId: string, model: ModelInfo | null): void {
+    const current = this.host.store.getChatSettings(scopeId)?.serviceTier;
+    if (current && model?.supportedServiceTiers && !model.supportedServiceTiers.includes(current)) {
+      this.host.store.setChatServiceTier(scopeId, null);
+    }
+  }
+
   private async applyServiceTier(scopeId: string, serviceTier: ServiceTierValue | null, locale: AppLocale): Promise<void> {
+    if (serviceTier) {
+      const models = await this.host.app.listModels(scopeId);
+      const model = resolveCurrentModel(models, this.host.store.getChatSettings(scopeId)?.model ?? null);
+      if (model?.supportedServiceTiers && !model.supportedServiceTiers.includes(serviceTier)) {
+        await this.host.messages.sendMessage(scopeId, t(locale, 'tier_not_supported_by_model'));
+        return;
+      }
+    }
     this.host.store.setChatServiceTier(scopeId, serviceTier);
     await this.host.messages.sendMessage(scopeId, [
       serviceTier === null
