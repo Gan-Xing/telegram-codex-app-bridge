@@ -98,6 +98,23 @@ export interface TelegramCallbackEvent {
   languageCode?: string;
 }
 
+export function commandRegistrations(engine: BridgeEngineValue, restart: boolean) {
+  // Telegram resolves scope before language. A scoped Chinese fallback
+  // without matching en/fr entries would shadow the localized default menu.
+  const commands = {
+    zh: getTelegramCommands('zh', engine, { restart }),
+    en: getTelegramCommands('en', engine, { restart }),
+    fr: getTelegramCommands('fr', engine, { restart }),
+  };
+  return [null, 'all_private_chats', 'all_group_chats', 'all_chat_administrators'].flatMap(type =>
+    ([null, 'zh', 'en', 'fr'] as const).map(language => ({
+      commands: commands[language ?? 'zh'],
+      ...(type && { scope: { type } }),
+      ...(language && { language_code: language }),
+    })),
+  );
+}
+
 export class TelegramGateway extends EventEmitter {
   private running = false;
   private pollSessionId = 0;
@@ -129,7 +146,12 @@ export class TelegramGateway extends EventEmitter {
     this.running = true;
     const pollSessionId = ++this.pollSessionId;
     await this.resolveBotIdentity();
-    await this.registerCommands();
+    try {
+      await this.registerCommands();
+    } catch (error) {
+      // Menu registration is optional. A transient failure must not prevent polling.
+      this.logger.warn('telegram.register_commands_failed', { error: String(error) });
+    }
     void this.pollLoop(pollSessionId);
   }
 
@@ -284,29 +306,14 @@ export class TelegramGateway extends EventEmitter {
   }
 
   private async registerCommands(): Promise<void> {
-    const zhCommands = getTelegramCommands('zh', this.bridgeEngine, { restart: this.supportsRestartCommand });
-    const enCommands = getTelegramCommands('en', this.bridgeEngine, { restart: this.supportsRestartCommand });
-    const frCommands = getTelegramCommands('fr', this.bridgeEngine, { restart: this.supportsRestartCommand });
-    await callTelegramApi(this.botToken, 'setMyCommands', {
-      commands: zhCommands,
-    });
-    await callTelegramApi(this.botToken, 'setMyCommands', {
-      commands: enCommands,
-      language_code: 'en',
-    });
-    await callTelegramApi(this.botToken, 'setMyCommands', {
-      commands: frCommands,
-      language_code: 'fr',
-    });
-    await callTelegramApi(this.botToken, 'setMyCommands', {
-      commands: zhCommands,
-      language_code: 'zh',
-    });
-    for (const scope of [{ type: 'all_private_chats' }, { type: 'all_group_chats' }, { type: 'all_chat_administrators' }]) {
-      await callTelegramApi(this.botToken, 'setMyCommands', {
-        commands: zhCommands,
-        scope,
-      });
+    for (const registration of commandRegistrations(this.bridgeEngine, this.supportsRestartCommand)) {
+      const result = await callTelegramApi(this.botToken, 'setMyCommands', registration);
+      if (!result.ok) {
+        this.logger.warn('telegram.register_commands_failed', {
+          scope: registration.scope?.type, language: registration.language_code, error: result.description,
+        });
+        if (result.error_code === 429) break;
+      }
     }
   }
 
