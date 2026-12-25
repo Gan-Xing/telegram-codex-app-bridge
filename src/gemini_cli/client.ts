@@ -123,10 +123,11 @@ export class GeminiCliClient extends EventEmitter {
       callbacks.onStderrLine?.(line);
     });
     child.on('error', (error) => {
-      cleanup();
       callbacks.onError?.(error);
     });
-    child.on('exit', (code, signal) => {
+    // A spawn failure emits error then close, but no exit. Also let the
+    // pipes drain before deciding whether the CLI supplied a final result.
+    child.once('close', (code, signal) => {
       cleanup();
       callbacks.onExit?.(code, signal);
     });
