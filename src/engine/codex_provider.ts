@@ -17,6 +17,7 @@ import type {
   EngineNotification,
   EngineProvider,
   EngineServerRequest,
+  GoalSettings,
   ListThreadsOptions,
   ResumeThreadOptions,
   StartReviewOptions,
@@ -201,6 +202,12 @@ export class CodexEngineProvider extends EventEmitter implements EngineProvider 
     return client.getGoal(input.threadId);
   }
 
+  async configureGoal(settings: GoalSettings): Promise<void> {
+    const profileId = this.resolveProfileId(settings.scopeId);
+    const client = await this.ensureProfileClient(profileId);
+    await client.configureGoal({ ...settings, model: settings.model ?? this.getRuntime(profileId)!.profile.defaultModel });
+  }
+
   async setGoal(input: {
     scopeId: string;
     threadId: string;
@@ -208,13 +215,9 @@ export class CodexEngineProvider extends EventEmitter implements EngineProvider 
     status?: ThreadGoalStatus | null;
     tokenBudget?: number | null;
   }): Promise<ThreadGoal> {
-    const client = await this.ensureProfileClient(this.resolveProfileId(input.scopeId));
-    return client.setGoal({
-      threadId: input.threadId,
-      objective: input.objective ?? null,
-      status: input.status ?? null,
-      tokenBudget: input.tokenBudget ?? null,
-    });
+    const { scopeId, ...options } = input;
+    const client = await this.ensureProfileClient(this.resolveProfileId(scopeId));
+    return client.setGoal(options);
   }
 
   async clearGoal(input: { scopeId: string; threadId: string }): Promise<boolean> {

@@ -49,7 +49,7 @@ interface ThreadSessionHost {
   store: BridgeStore;
   logger: Logger;
   app: Pick<EngineProvider, 'capabilities' | 'listModels' | 'startThread' | 'startTurn' | 'resumeThread' | 'readThread' | 'revealThread'>
-    & Partial<Pick<EngineProvider, 'startReview'>>;
+    & Partial<Pick<EngineProvider, 'startReview' | 'configureGoal'>>;
   bot: Pick<TelegramGateway, 'getFile' | 'downloadResolvedFile'>;
   attachedThreads: ThreadAttachmentRegistry;
   localeForChat: (scopeId: string, languageCode?: string | null) => AppLocale;
@@ -65,10 +65,26 @@ interface StartTurnOptions {
 }
 
 export class ThreadSessionService {
+  private readonly startingTurns = new Set<string>();
+
   constructor(private readonly host: ThreadSessionHost) {}
+
+  isStartingTurn(scopeId: string): boolean {
+    return this.startingTurns.has(scopeId);
+  }
 
   detachProfile(profileId: string): void {
     this.host.attachedThreads.clear(profileId);
+  }
+
+  async configureGoal(scopeId: string, threadId: string): Promise<void> {
+    if (!this.host.app.configureGoal) return;
+    const settings = this.host.store.getChatSettings(scopeId);
+    const { approvalPolicy, sandboxMode } = resolveAccessMode(this.host.config, settings);
+    const { model, serviceTier, effort, collaborationMode } = await this.resolveTurnConfiguration(scopeId, settings);
+    await this.host.app.configureGoal({
+      scopeId, threadId, approvalPolicy, sandboxMode, model, serviceTier, effort, collaborationMode,
+    });
   }
 
   private get capabilities() {
@@ -248,7 +264,7 @@ export class ThreadSessionService {
     };
   }
 
-  async ensureThreadReady(scopeId: string, binding: ThreadBinding): Promise<ThreadBinding> {
+  async ensureThreadReady(scopeId: string, binding: ThreadBinding, allowReplacement = true): Promise<ThreadBinding> {
     if (this.host.attachedThreads.has(this.host.store.getActiveProviderProfile(scopeId), binding.threadId)) {
       return binding;
     }
@@ -263,6 +279,7 @@ export class ThreadSessionService {
         return recovered;
       }
       this.host.logger.warn('codex.thread_binding_stale', { scopeId, threadId: binding.threadId });
+      if (!allowReplacement) throw error;
       const replacement = await this.createBinding(scopeId, binding.cwd ?? this.host.config.defaultCwd);
       await this.host.sendMessage(
         scopeId,
@@ -391,6 +408,7 @@ export class ThreadSessionService {
     },
     developerInstructions: string | null,
   ): Promise<{ threadId: string; turnId: string }> {
+    this.startingTurns.add(scopeId);
     const turn = await this.host.app.startTurn({
       threadId: binding.threadId,
       input,
@@ -405,7 +423,7 @@ export class ThreadSessionService {
       geminiApprovalMode: turnConfig.geminiApprovalMode,
       developerInstructions,
       scopeId,
-    });
+    }).finally(() => this.startingTurns.delete(scopeId));
     const resolvedThreadId = turn.threadId ?? binding.threadId;
     if (resolvedThreadId !== binding.threadId) {
       const rebound = await this.bindCachedThread(scopeId, resolvedThreadId);
@@ -425,12 +443,13 @@ export class ThreadSessionService {
     if (typeof this.host.app.startReview !== 'function') {
       throw new Error('Native review is unavailable on this engine');
     }
+    this.startingTurns.add(scopeId);
     const review = await this.host.app.startReview({
       threadId: binding.threadId,
       target: options.target,
       delivery: options.delivery ?? null,
       scopeId,
-    });
+    }).finally(() => this.startingTurns.delete(scopeId));
     const resolvedThreadId = review.reviewThreadId || binding.threadId;
     if (resolvedThreadId !== binding.threadId) {
       this.host.store.setBinding(scopeId, resolvedThreadId, binding.cwd ?? this.host.config.defaultCwd);

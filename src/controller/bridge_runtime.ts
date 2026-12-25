@@ -40,16 +40,13 @@ export class TurnRegistry {
   }
 
   findByScope(scopeId: string): ActiveTurn | undefined {
-    return [...this.turns.values()].find((turn) => turn.scopeId === scopeId);
+    // A goal continuation may start while the previous turn is still
+    // flushing its last Telegram messages.
+    return [...this.turns.values()].findLast((turn) => turn.scopeId === scopeId);
   }
 
   findByThreadId(threadId: string): ActiveTurn | null {
-    for (const active of this.turns.values()) {
-      if (active.threadId === threadId) {
-        return active;
-      }
-    }
-    return null;
+    return [...this.turns.values()].findLast((turn) => turn.threadId === threadId) ?? null;
   }
 }
 

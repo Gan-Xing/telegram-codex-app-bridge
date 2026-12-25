@@ -199,13 +199,13 @@ export class TelegramIngressRouter {
         ),
       },
       {
-        pattern: /^goal:([^:]+):([^:]+):(pause|resume|clear|refresh)$/,
+        pattern: /^goal:(?:([^:]+):([^:]+):)?(pause|resume|clear|refresh)$/,
         handle: (event, match, locale) => this.host.goals.handleCallback(
           event,
-          decodeURIComponent(match[1]!),
-          decodeURIComponent(match[2]!),
           match[3]! as 'pause' | 'resume' | 'clear' | 'refresh',
           locale,
+          match[1],
+          match[2],
         ),
       },
       {

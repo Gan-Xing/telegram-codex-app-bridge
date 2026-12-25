@@ -82,6 +82,9 @@ export interface SteerTurnOptions {
   scopeId?: string | null;
 }
 
+export type GoalSettings = Pick<StartTurnOptions,
+  'scopeId' | 'threadId' | 'approvalPolicy' | 'sandboxMode' | 'model' | 'serviceTier' | 'effort' | 'collaborationMode'>;
+
 export type ReviewDelivery = 'inline' | 'detached';
 
 export type ReviewTarget =
@@ -176,6 +179,7 @@ export interface EngineProvider {
   resumeThread(options: ResumeThreadOptions): Promise<ThreadSessionState>;
   revealThread(threadId: string, scopeId?: string | null): Promise<void>;
   getGoal?(input: { scopeId: string; threadId: string }): Promise<ThreadGoal | null>;
+  configureGoal?(settings: GoalSettings): Promise<void>;
   setGoal?(input: {
     scopeId: string;
     threadId: string;

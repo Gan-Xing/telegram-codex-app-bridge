@@ -218,6 +218,45 @@ test('CodexAppClient sends an explicit default collaboration mode payload', asyn
       developer_instructions: '',
     },
   });
+  assert.equal(requestPayload.approvalsReviewer, 'user');
+});
+
+test('Codex session and goal settings request manual review and map canonical service tiers', async () => {
+  const client = new CodexAppClient('codex', '', false, new Logger('error', path.join(os.tmpdir(), 'codex-options.log'))) as any;
+  const calls: Record<string, any> = {};
+  client.request = async (method: string, params: any) => {
+    calls[method] = params;
+    if (method === 'model/list') return {
+      data: [{
+        model: 'new-model', isDefault: true, serviceTiers: [{ id: 'priority' }],
+        supportedReasoningEfforts: [{ reasoningEffort: 'max' }, { reasoningEffort: 'ultra' }, 'persistent', 'max', 'x'.repeat(50)],
+      }],
+    };
+    return {
+      thread: { id: 'thread-1' }, model: 'new-model', reasoningEffort: 'ultra',
+      serviceTier: method === 'thread/start' ? 'priority' : 'default',
+    };
+  };
+  const options = {
+    threadId: 'thread-1', scopeId: 'chat-1', approvalPolicy: 'on-request', sandboxMode: 'read-only',
+    model: 'new-model', effort: 'ultra', serviceTier: 'fast', collaborationMode: 'default',
+  };
+  const [model] = await client.listModels();
+  assert.deepEqual(model.supportedReasoningEfforts, ['max', 'ultra', 'persistent']);
+  assert.deepEqual(model.supportedServiceTiers, ['fast']);
+  assert.equal((await client.startThread(options)).serviceTier, 'fast');
+  assert.equal((await client.resumeThread(options)).serviceTier, null);
+  await client.configureGoal(options);
+  for (const method of ['thread/start', 'thread/resume', 'thread/settings/update']) {
+    assert.equal(calls[method].approvalsReviewer, 'user');
+    assert.equal(calls[method].scopeId, undefined);
+    assert.equal(calls[method].persistExtendedHistory, undefined);
+  }
+  assert.equal(calls['thread/resume'].excludeTurns, true);
+  const settings = calls['thread/settings/update'];
+  assert.equal(settings.sandboxPolicy.type, 'readOnly');
+  assert.equal(settings.effort, 'ultra');
+  assert.equal(settings.collaborationMode.settings.reasoning_effort, 'ultra');
 });
 
 test('history previews request the newest summaries in chronological order with a legacy fallback', async () => {
@@ -306,7 +345,7 @@ test('CodexAppClient wraps native thread goal methods', async () => {
         tokenBudget: 1000,
         tokensUsed: 10,
         timeUsedSeconds: 5,
-        createdAt: '2026-07-09T00:00:00.000Z',
+        createdAt: 1700000000,
         updatedAt: '2026-07-09T00:00:05.000Z',
       },
     };
@@ -320,7 +359,11 @@ test('CodexAppClient wraps native thread goal methods', async () => {
   });
   assert.equal(goal.objective, 'Ship goal support');
   assert.equal(goal.status, 'active');
+  assert.equal(goal.createdAt, '2023-11-14T22:13:20.000Z');
+  assert.equal(goal.updatedAt, '2026-07-09T00:00:05.000Z');
 
+  await client.setGoal({ threadId: 'thread-1', status: 'paused' });
+  await client.setGoal({ threadId: 'thread-1', tokenBudget: null });
   await client.getGoal('thread-1');
   assert.equal(await client.clearGoal('thread-1'), true);
 
@@ -331,12 +374,19 @@ test('CodexAppClient wraps native thread goal methods', async () => {
       objective: 'Ship goal support',
       status: 'active',
       tokenBudget: 1000,
+      origin: 'user',
     },
+  }, {
+    method: 'thread/goal/set',
+    params: { threadId: 'thread-1', status: 'paused', origin: 'user' },
+  }, {
+    method: 'thread/goal/set',
+    params: { threadId: 'thread-1', tokenBudget: null, origin: 'user' },
   }, {
     method: 'thread/goal/get',
     params: { threadId: 'thread-1' },
   }, {
     method: 'thread/goal/clear',
-    params: { threadId: 'thread-1' },
+    params: { threadId: 'thread-1', origin: 'user' },
   }]);
 });

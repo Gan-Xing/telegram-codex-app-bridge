@@ -3,6 +3,8 @@ import { denyApproval, denyPermissions, describePermissions } from '../codex_app
 import { t } from '../i18n.js';
 import type { Logger } from '../logger.js';
 import type { BridgeStore } from '../store/database.js';
+import { parseTelegramScopeId } from '../telegram/scope.js';
+import { inferTelegramChatType } from './utils.js';
 import { normalizeTurnActivityEvent } from './activity.js';
 import type { ApprovalInputCoordinator } from './approval_input.js';
 import type { GoalCoordinator } from './goal.js';
@@ -61,6 +63,7 @@ export class CodexIngressRouter {
         if (!profileId) {
           return;
         }
+        this.host.goals.forgetProfile(profileId);
         this.host.sessions.detachProfile(profileId);
         const abandoned = await this.host.turnLifecycle.abandonTurnsByProfile(profileId);
         if (abandoned > 0) {
@@ -81,6 +84,23 @@ export class CodexIngressRouter {
           return;
         }
         this.host.sessions.handleSessionConfigured(scopeId, params);
+        return;
+      }
+      case 'turn/started': {
+        const { profileId, threadId, turn } = notification.params ?? {};
+        const turnId = turn?.id;
+        if (typeof profileId !== 'string' || typeof threadId !== 'string'
+          || typeof turnId !== 'string' || !turnId || this.host.turns.has(turnId)) return;
+        // Normal and queued turns, reviews and plans register with their own
+        // metadata from the RPC response. Only adopt autonomous goal turns.
+        const scopeId = this.host.goals.activeScope(profileId, threadId);
+        if (!scopeId || this.host.sessions.isStartingTurn(scopeId)) return;
+        const current = this.host.turns.findByScope(scopeId);
+        if (current && (!current.settling || current.threadId !== threadId)) return;
+        const { chatId, topicId } = parseTelegramScopeId(scopeId);
+        this.host.turnExecution.launchRegisteredTurn(
+          scopeId, chatId, inferTelegramChatType(chatId), topicId, threadId, turnId, 0, { profileId },
+        );
         return;
       }
       case 'turn/plan/updated': {

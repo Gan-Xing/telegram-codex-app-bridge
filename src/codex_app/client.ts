@@ -9,6 +9,7 @@ import type { Logger } from '../logger.js';
 import type {
   EngineNotification as JsonRpcNotification,
   EngineServerRequest as JsonRpcServerRequest,
+  GoalSettings,
   ListThreadsOptions,
   ReviewTarget,
   ResumeThreadOptions,
@@ -38,6 +39,7 @@ import type {
 import { getDesktopOpenSupport } from '../platform/capabilities.js';
 import { spawnCommand } from '../process/spawn_command.js';
 import { buildThreadDeepLink, openUrl } from './deeplink.js';
+import { parseThreadGoal } from './goal.js';
 import { sanitizeAssistantText } from '../assistant_text.js';
 import { parseReasoningEffort, parseServiceTier } from '../model_options.js';
 
@@ -330,7 +332,22 @@ export class CodexAppClient extends EventEmitter {
 
   async getGoal(threadId: string): Promise<ThreadGoal | null> {
     const result = await this.request('thread/goal/get', { threadId });
-    return mapThreadGoalOrNull(result);
+    return parseThreadGoal(result);
+  }
+
+  async configureGoal(options: GoalSettings): Promise<void> {
+    // A native goal can start work immediately, without a turn/start call.
+    // Apply the same access and model constraints before activating it.
+    await this.request('thread/settings/update', {
+      threadId: options.threadId,
+      approvalPolicy: options.approvalPolicy,
+      approvalsReviewer: 'user',
+      sandboxPolicy: mapSandboxPolicy(options.sandboxMode),
+      model: options.model,
+      serviceTier: options.serviceTier,
+      effort: options.effort,
+      collaborationMode: options.model ? serializeCollaborationMode({ ...options, developerInstructions: null }) : null,
+    });
   }
 
   async setGoal(options: {
@@ -339,29 +356,26 @@ export class CodexAppClient extends EventEmitter {
     status?: ThreadGoalStatus | null;
     tokenBudget?: number | null;
   }): Promise<ThreadGoal> {
-    const result = await this.request('thread/goal/set', {
-      threadId: options.threadId,
-      objective: options.objective ?? null,
-      status: options.status ?? null,
-      tokenBudget: options.tokenBudget ?? null,
-    });
-    const goal = mapThreadGoalOrNull(result);
-    if (!goal) {
-      throw new Error('thread/goal/set returned an empty goal');
+    // These mutations only originate in explicit Telegram commands/buttons.
+    // Missing tokenBudget preserves the budget; null explicitly removes it.
+    const result = await this.request('thread/goal/set', { ...options, origin: 'user' });
+    const goal = parseThreadGoal(result);
+    if (!goal || goal.threadId !== options.threadId) {
+      throw new Error('thread/goal/set returned an invalid goal');
     }
     return goal;
   }
 
   async clearGoal(threadId: string): Promise<boolean> {
-    const result = await this.request('thread/goal/clear', { threadId });
+    const result = await this.request('thread/goal/clear', { threadId, origin: 'user' });
     if (typeof result === 'boolean') {
       return result;
     }
     if (result && typeof result === 'object') {
       const cleared = (result as any).cleared ?? (result as any).ok;
-      return typeof cleared === 'boolean' ? cleared : true;
+      if (typeof cleared === 'boolean') return cleared;
     }
-    return true;
+    throw new Error('thread/goal/clear returned an invalid result');
   }
 
   async respond(requestId: string | number, result: unknown): Promise<void> {
@@ -682,18 +696,6 @@ function firstString(...values: unknown[]): string | null {
   return null;
 }
 
-function optionalString(value: unknown): string | null {
-  if (typeof value === 'string' && value.trim()) {
-    return value;
-  }
-  return null;
-}
-
-function optionalFiniteNumber(value: unknown): number | null {
-  const number = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(number) ? number : null;
-}
-
 async function reservePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -770,45 +772,6 @@ function mapThreadSessionState(raw: any): ThreadSessionState {
   };
 }
 
-function mapThreadGoalOrNull(raw: any): ThreadGoal | null {
-  const goal = raw?.goal ?? raw?.threadGoal ?? raw?.data ?? raw;
-  if (!goal || typeof goal !== 'object') {
-    return null;
-  }
-  const threadId = firstString(goal.threadId, goal.thread_id);
-  if (!threadId) {
-    return null;
-  }
-  const status = mapThreadGoalStatus(goal.status);
-  if (!status) {
-    throw new Error(`Unsupported thread goal status: ${String(goal.status)}`);
-  }
-  return {
-    threadId,
-    objective: typeof goal.objective === 'string' ? goal.objective : '',
-    status,
-    tokenBudget: optionalFiniteNumber(goal.tokenBudget ?? goal.token_budget),
-    tokensUsed: optionalFiniteNumber(goal.tokensUsed ?? goal.tokens_used),
-    timeUsedSeconds: optionalFiniteNumber(goal.timeUsedSeconds ?? goal.time_used_seconds),
-    createdAt: optionalString(goal.createdAt ?? goal.created_at),
-    updatedAt: optionalString(goal.updatedAt ?? goal.updated_at),
-  };
-}
-
-function mapThreadGoalStatus(value: unknown): ThreadGoalStatus | null {
-  if (
-    value === 'active'
-    || value === 'paused'
-    || value === 'blocked'
-    || value === 'usageLimited'
-    || value === 'budgetLimited'
-    || value === 'complete'
-  ) {
-    return value;
-  }
-  return null;
-}
-
 function mapModel(raw: any): ModelInfo {
   const efforts: ReasoningEffortValue[] = Array.isArray(raw.supportedReasoningEfforts)
     ? raw.supportedReasoningEfforts
@@ -867,7 +830,7 @@ function mapSandboxPolicy(mode: SandboxModeValue): { type: 'readOnly' | 'workspa
   return { type: 'workspaceWrite' };
 }
 
-function serializeCollaborationMode(options: StartTurnOptions): Record<string, unknown> | null {
+function serializeCollaborationMode(options: Pick<StartTurnOptions, 'model' | 'effort' | 'collaborationMode' | 'developerInstructions'>): Record<string, unknown> | null {
   if (options.collaborationMode === 'plan') {
     return {
       mode: 'plan',

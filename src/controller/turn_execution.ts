@@ -148,6 +148,7 @@ export class TurnExecutionCoordinator {
       turnKind?: 'default' | 'review';
     } = {},
   ): void {
+    if (this.host.turns.has(turnId)) return;
     void this.host.turnLifecycle.registerTurn(
       scopeId,
       chatId,

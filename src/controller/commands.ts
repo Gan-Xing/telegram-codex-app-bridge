@@ -14,7 +14,8 @@ export function parseCommand(text: string): ParsedCommand | null {
   if (!name) return null;
   return {
     name,
-    args: parts,
+    // Preserve line breaks, indentation and spaces in paths within a goal.
+    args: name === 'goal' && parts.length ? [text.slice(rawName.length).trim()] : parts,
     targetBot: targetPart ? targetPart.toLowerCase() : null,
   };
 }

@@ -250,6 +250,12 @@ Codex-only commands:
 - `/fast`
 - `/effort`
 
+### Codex settings and approvals
+
+Tested with Codex app-server 0.180.0. Use `/models` to check the current model's options. `/effort <level>` accepts the levels advertised by that model, including `max`, `ultra` and `persistent` when available. Use `/effort default` to reset the override.
+
+The bridge selects the user as the Codex approval reviewer. Command buttons reflect the decisions offered by the server. Separate permission requests can grant the displayed access for the current turn only. The bridge declines permission sets it cannot safely display, and does not forward secret input questions to Telegram.
+
 ## Guided plan flow
 
 Codex bots can run a Telegram-adapted guided plan loop:
@@ -258,7 +264,7 @@ Codex bots can run a Telegram-adapted guided plan loop:
 2. Render one live plan card as the plan evolves.
 3. Ask you to `Continue`, `Revise`, or `Cancel`.
 4. After confirmation, continue execution and request focused structured input when needed.
-5. Recover pending plan/input/approval cards after restart.
+5. Recover pending plans after restart. Codex approval and input cards belong to a live connection; stale requests are retired, not replayed.
 
 Gemini bots do not expose this flow in v1.
 
@@ -268,10 +274,14 @@ Codex bots can manage the native Codex app-server goal for the current thread:
 
 - `/goal` shows the current thread goal.
 - `/goal <objective>` sets an active goal. If no thread is bound yet, the bridge starts a new thread first.
-- `/goal edit <objective>` updates the objective.
-- `/goal pause`, `/goal resume`, and `/goal clear` update the upstream Codex goal.
+- `/goal edit <objective>` updates the existing objective without resuming a paused or completed goal.
+- `/goal pause` stops further automatic turns. To stop the current turn too, send `/interrupt` after pausing. Interrupting alone does not pause the goal.
+- `/goal resume` reactivates the goal. Pausing and resuming preserve the existing token budget.
+- `/goal clear` removes the upstream goal and retires the card.
 
-Goal state comes from Codex app-server. The bridge only caches the Telegram card message id so updates such as `thread/goal/updated` and `thread/goal/cleared` can refresh the visible card. Keep goal objectives under 4000 characters; put longer instructions in a file and reference that path from the objective.
+Activating a goal can start work immediately. If plan confirmation is enabled in plan mode, finish the plan flow or switch to `/mode default` first. Telegram tracks automatic turns for goals activated from the current connection. Viewing a goal does not take control of work started elsewhere.
+
+Codex is the source of truth. The bridge caches the last rendered objective, status, usage, timestamps and card message ID per Telegram chat/topic, provider profile and thread. Objectives can contain up to 4000 characters. Only the card preview is shortened; for longer instructions put them in a file and reference its path.
 
 ## Attachments
 

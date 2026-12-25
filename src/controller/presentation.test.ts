@@ -47,12 +47,23 @@ test('goal presentation renders objective, usage, and status controls', () => {
   assert.match(rendered, /Tokens: 42 \/ 1000/);
   assert.match(rendered, /Time: 1m/);
 
-  assert.deepEqual(buildGoalKeyboard('en', goal, 'openai-native'), [[
-    { text: 'Pause', callback_data: 'goal:openai-native:thread-1:pause' },
+  assert.deepEqual(buildGoalKeyboard('en', goal), [[
+    { text: 'Pause', callback_data: 'goal:pause' },
   ], [
-    { text: 'Refresh', callback_data: 'goal:openai-native:thread-1:refresh' },
-    { text: 'Clear', callback_data: 'goal:openai-native:thread-1:clear' },
+    { text: 'Refresh', callback_data: 'goal:refresh' },
+    { text: 'Clear', callback_data: 'goal:clear' },
   ]]);
+
+  const longGoal = { ...goal, threadId: 'a'.repeat(36), objective: '🧪<&>'.repeat(1000) };
+  for (const locale of ['en', 'zh', 'fr'] as const) {
+    const html = formatGoalMessage(locale, longGoal);
+    const plain = html.replace(/<[^>]+>/g, '').replace(/&(?:lt|gt|amp);/g, 'x');
+    assert.ok(Array.from(plain).length <= 4096);
+    assert.ok(html.includes('…') && html.isWellFormed());
+    for (const button of buildGoalKeyboard(locale, longGoal).flat()) {
+      assert.ok(Buffer.byteLength(button.callback_data) <= 64);
+    }
+  }
 });
 
 test('formatThreadsMessage highlights current thread and metadata', () => {

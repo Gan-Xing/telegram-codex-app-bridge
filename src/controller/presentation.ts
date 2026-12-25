@@ -59,29 +59,33 @@ export interface ThreadHistoryPreviewTurn {
 
 export function formatGoalMessage(locale: AppLocale, goal: ThreadGoal): string {
   const usageLines = formatGoalUsageLines(locale, goal);
+  // Reserve room for the localized header, usage and timestamps. Clip the
+  // display only, before HTML escaping, without splitting a surrogate pair.
+  const objective = Array.from(goal.objective || t(locale, 'empty'));
+  const preview = objective.length > 3700 ? objective.slice(0, 3699).join('') + '…' : objective.join('');
   return [
     t(locale, 'goal_title'),
     t(locale, 'goal_status', { value: escapeTelegramHtml(formatGoalStatusLabel(locale, goal.status)) }),
     t(locale, 'goal_thread', { value: escapeTelegramHtml(goal.threadId) }),
     '',
-    t(locale, 'goal_objective', { value: escapeTelegramHtml(goal.objective || t(locale, 'empty')) }),
+    t(locale, 'goal_objective', { value: escapeTelegramHtml(preview) }),
     ...(usageLines.length > 0 ? ['', ...usageLines] : []),
     goal.updatedAt ? t(locale, 'goal_updated_at', { value: escapeTelegramHtml(formatGoalTimestamp(goal.updatedAt)) }) : null,
   ].filter(Boolean).join('\n');
 }
 
-export function buildGoalKeyboard(locale: AppLocale, goal: ThreadGoal, providerProfileId: string): InlineButton[][] {
-  const encodedProfile = encodeURIComponent(providerProfileId);
-  const encodedThread = encodeURIComponent(goal.threadId);
+export function buildGoalKeyboard(locale: AppLocale, goal: ThreadGoal): InlineButton[][] {
+  // Telegram limits callback_data to 64 bytes. Resolve the thread and
+  // profile server-side against the original card's scope and message id.
   const rows: InlineButton[][] = [];
   if (goal.status === 'active') {
-    rows.push([{ text: t(locale, 'button_goal_pause'), callback_data: `goal:${encodedProfile}:${encodedThread}:pause` }]);
+    rows.push([{ text: t(locale, 'button_goal_pause'), callback_data: 'goal:pause' }]);
   } else if (goal.status !== 'complete') {
-    rows.push([{ text: t(locale, 'button_goal_resume'), callback_data: `goal:${encodedProfile}:${encodedThread}:resume` }]);
+    rows.push([{ text: t(locale, 'button_goal_resume'), callback_data: 'goal:resume' }]);
   }
   rows.push([
-    { text: t(locale, 'button_goal_refresh'), callback_data: `goal:${encodedProfile}:${encodedThread}:refresh` },
-    { text: t(locale, 'button_goal_clear'), callback_data: `goal:${encodedProfile}:${encodedThread}:clear` },
+    { text: t(locale, 'button_goal_refresh'), callback_data: 'goal:refresh' },
+    { text: t(locale, 'button_goal_clear'), callback_data: 'goal:clear' },
   ]);
   return rows;
 }
