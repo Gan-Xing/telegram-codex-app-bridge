@@ -319,6 +319,25 @@ test('staged attachment batches are normalized before the follow-up message is q
   });
 });
 
+test('a queued turn retains its Telegram topic or root scope', async () => {
+  await withComposition(async (c, store, _bot, _app, tempDir) => {
+    for (const topicId of [null, 57]) {
+      const scopeId = `-100123::${topicId ?? 'root'}`;
+      const threadId = `thread-${topicId}`;
+      store.setChatSettings(scopeId, 'gpt-5', 'medium', 'en');
+      store.setBinding(scopeId, threadId, tempDir);
+      c.attachedThreads.add(store.getActiveProviderProfile(scopeId), threadId);
+      await c.turnQueue.enqueuePreparedTurnInput({
+        scopeId, threadId, chatId: '-100123', sourceSummary: 'Continue', input: [],
+      }, 'en');
+      assert.ok(await c.turnQueue.maybeStartQueuedTurn(scopeId));
+      const active = c.activeTurns.findByScope(scopeId);
+      assert.equal(active?.topicId, topicId);
+      assert.equal(active?.chatId, '-100123');
+    }
+  });
+});
+
 test('turn completion automatically starts the next queued message in FIFO order', async () => {
   await withComposition(async (composition, store, _bot, app, tempDir) => {
     store.setChatSettings('chat-1', 'gpt-5', 'medium', 'en');

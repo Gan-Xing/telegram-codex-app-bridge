@@ -4,6 +4,7 @@ import { t } from '../i18n.js';
 import type { Logger } from '../logger.js';
 import type { BridgeStore } from '../store/database.js';
 import type { TelegramCallbackEvent, TelegramTextEvent } from '../telegram/gateway.js';
+import { parseTelegramScopeId } from '../telegram/scope.js';
 import { summarizeTelegramInput } from '../telegram/media.js';
 import type { AppLocale, QueuedTurnInputRecord, ThreadBinding } from '../types.js';
 import type { TurnRegistry } from './bridge_runtime.js';
@@ -216,7 +217,7 @@ export class TurnQueueCoordinator {
         updatedAt: Date.now(),
       });
       await this.host.messages.sendTyping(record.scopeId);
-      const target = parseScopeId(record.scopeId);
+      const target = parseTelegramScopeId(record.scopeId);
       await this.host.launchTurn(
         record.scopeId,
         target.chatId,
@@ -289,15 +290,4 @@ function queueControlKeyboard(locale: AppLocale): InlineKeyboard {
     { text: t(locale, 'button_queue_cancel_next'), callback_data: 'queue:next' },
     { text: t(locale, 'button_queue_clear'), callback_data: 'queue:clear' },
   ]];
-}
-
-function parseScopeId(scopeId: string): { chatId: string; topicId: number | null } {
-  const topicSeparator = scopeId.indexOf(':');
-  if (topicSeparator === -1) {
-    return { chatId: scopeId, topicId: null };
-  }
-  return {
-    chatId: scopeId.slice(0, topicSeparator),
-    topicId: Number.parseInt(scopeId.slice(topicSeparator + 1), 10),
-  };
 }
