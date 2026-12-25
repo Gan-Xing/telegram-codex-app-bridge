@@ -1,9 +1,11 @@
 # telegram-codex-app-bridge
 
-Use Telegram to control a local AI coding engine. The same codebase now supports two single-engine deployment modes:
+Use Telegram to control a local AI coding engine. Set `BRIDGE_ENGINE` to one of:
 
 - `codex`: bridges to `codex app-server`
+- `claude`: runs Claude Code with `claude -p --output-format stream-json`
 - `gemini`: bridges to `gemini -p --output-format stream-json`
+- `opencode`: starts `opencode serve` and uses its v1 API
 
 The runtime model is fixed:
 
@@ -15,7 +17,7 @@ The runtime model is fixed:
 ## What works
 
 - Private chat or topic-aware group control for one allowed Telegram user
-- Separate Codex and Gemini instances on the same host
+- Separate engine instances on the same host
 - Sticky chat/topic binding, queued follow-ups, staged attachments, and restart-safe recovery
 - Guided plan flow for Codex bots with confirm-or-revise gating
 - Native Codex Goal control from Telegram with `/goal`
@@ -24,22 +26,20 @@ The runtime model is fixed:
 
 ## Engine differences
 
-Both engines share the same Telegram shell, but the capabilities are intentionally not identical.
+All engines support text, attachment staging, queued follow-ups and interruption.
 
-| Capability | Codex bot | Gemini bot |
-| --- | --- | --- |
-| Plain-text turns | Yes | Yes |
-| Attachment staging | Yes | Yes |
-| Queue and interrupt | Yes | Yes |
-| `/threads` and `/open` | Yes | No |
-| `/reveal` into local desktop host | Yes | No |
-| Native `/goal` control | Yes | No |
-| Guided plan mode | Full | No |
-| Approval controls | Full | No |
-| Rate-limit snapshot in `/status` | Yes | No |
-| `/reconnect` | Yes | No |
+| Capability | Codex | Claude Code | Gemini | OpenCode |
+| --- | --- | --- | --- | --- |
+| `/threads` and `/open` | Yes | Known sessions | Known sessions | Yes |
+| `/reveal` into the desktop app | Yes | No | No | No |
+| Native `/goal` and guided plan flow | Yes | No | No | No |
+| Approval controls | Interactive | CLI presets | No | Limited |
+| Rate limits in `/status` | Yes | No | No | No |
+| `/reconnect` | Yes | No | No | Yes |
 
-The bridge does not try to fake missing Gemini features. Unsupported commands are hidden from Gemini slash menus and rejected with a clear reply if called directly.
+Claude and Gemini list sessions known to the bridge, not every conversation on the machine. Once the CLI reports a session ID, the bridge saves it with the topic binding and working directory. To resume after a restart, keep both the bridge database and the CLI's local session data. Session recovery was tested with Claude Code 2.1.220 and 2.1.358 using a local model stub.
+
+Permission controls use each engine's own rules, not a shared OS sandbox. Setting the approval policy to `never` does not by itself grant unrestricted access. Keep separate service users or containers for workloads that need stronger isolation.
 
 ## Requirements
 
@@ -47,12 +47,9 @@ The bridge does not try to fake missing Gemini features. Unsupported commands ar
 - Node.js 24+
 - One Telegram bot token per instance
 - Your Telegram numeric user id
-- For `codex` instances:
-  - authenticated `codex` CLI
-- For `gemini` instances:
-  - authenticated `gemini` CLI
+- The selected engine's CLI, configured and authenticated as the user running the bridge
 
-Windows services are installed through the bundled PowerShell scripts. The installer writes your current profile paths into the service environment so existing Codex or Gemini CLI auth can still resolve from the same Windows user profile. Foreground mode is still useful for first-run diagnostics, but production Windows deployments should use the service install flow.
+Windows services are installed through the bundled PowerShell scripts. The installer writes your current profile paths into the service environment so existing CLI auth can still resolve from the same Windows user profile. Foreground mode is still useful for first-run diagnostics, but production Windows deployments should use the service install flow.
 
 ## Instance layout
 
@@ -73,7 +70,7 @@ Each topic should belong to exactly one bot. Do not share a topic across bots.
 Install dependencies once:
 
 ```bash
-npm install
+npm ci
 ```
 
 Create one env file per instance:
@@ -82,6 +79,8 @@ Create one env file per instance:
 cp .env.example .env.codex
 cp .env.example .env.gemini
 ```
+
+Use the same pattern for `.env.claude` and `.env.opencode`. Set a unique `BRIDGE_INSTANCE_ID` and bot token in each file, then set `BRIDGE_ENGINE`, `TG_ALLOWED_USER_ID` and `DEFAULT_CWD`. Specify a runnable executable in `CODEX_CLI_BIN`, `CLAUDE_CLI_BIN`, `GEMINI_CLI_BIN` or `OPENCODE_CLI_BIN`, or leave the variable blank to use `PATH`.
 
 Build and run a foreground instance:
 
@@ -122,6 +121,8 @@ npm run serve
 ```
 
 If the Codex CLI was installed through the Microsoft Store and the default `codex` command is not directly executable from Node, set `CODEX_CLI_BIN` in your env file to a directly runnable `codex.exe` path.
+
+For a dual-profile Codex instance, set `CODEX_REAL_BIN` to the native executable and `CODEX_CLI_BIN` to the proxy wrapper. The native profile is the default unless you set `CODEX_DEFAULT_PROVIDER_PROFILE_ID=cliproxyminimax`. The `doctor` command checks the configured default executable, not all profiles or the credentials. Codex desktop sync settings only apply to Codex instances.
 
 ## Example env files
 
@@ -215,7 +216,7 @@ The Windows installer downloads `WinSW-x64.exe` from the official WinSW GitHub r
 
 1. Create one bot token per engine with `@BotFather`.
 2. Put each token into its own env file.
-3. Set the same `TG_ALLOWED_USER_ID` for both instances if one operator controls both.
+3. Set the same `TG_ALLOWED_USER_ID` for instances controlled by the same operator.
 4. If you use a shared group:
    - set the same `TG_ALLOWED_CHAT_ID`
    - give each bot its own `TG_ALLOWED_TOPIC_ID`
@@ -223,32 +224,12 @@ The Windows installer downloads `WinSW-x64.exe` from the official WinSW GitHub r
 
 ## Commands
 
-Shared commands:
+Shared commands: `/help`, `/status`, `/new`, `/threads`, `/open`, `/models`, `/model`, `/settings`, `/queue`, `/where`, `/stop` (alias `/interrupt`) and `/restart` where supported.
 
-- `/help`
-- `/status`
-- `/new`
-- `/models`
-- `/settings`
-- `/queue`
-- `/where`
-- `/interrupt`
-- `/restart`
-
-Codex-only commands:
-
-- `/threads`
-- `/open`
-- `/guide`
-- `/permissions`
-- `/mode`
-- `/plan`
-- `/goal`
-- `/reconnect`
-- `/reveal`
-- `/tier`
-- `/fast`
-- `/effort`
+- Codex, Claude Code and OpenCode: `/permissions` (alias `/access`).
+- Codex and Gemini: `/mode`. Gemini's CLI mode is not the Codex guided plan flow.
+- Codex and OpenCode: `/reconnect` and `/effort` for models that support it.
+- Codex only: `/goal`, `/guide`, `/plan`, `/review`, `/reveal`, `/login` and, where supported by the profile configuration, `/provider`, `/tier` and `/fast`.
 
 ### Codex settings and approvals
 
@@ -265,8 +246,6 @@ Codex bots can run a Telegram-adapted guided plan loop:
 3. Ask you to `Continue`, `Revise`, or `Cancel`.
 4. After confirmation, continue execution and request focused structured input when needed.
 5. Recover pending plans after restart. Codex approval and input cards belong to a live connection; stale requests are retired, not replayed.
-
-Gemini bots do not expose this flow in v1.
 
 ## Codex Goal flow
 
@@ -292,12 +271,10 @@ Telegram attachments are staged first instead of being forced into the same turn
 - Your next plain-text message can consume that batch automatically.
 - You can also trigger `Analyze now` or clear the batch.
 
-This behavior is shared by Codex and Gemini.
-
 ## Topic rules
 
 - One topic should contain one bot only.
-- Keep Codex and Gemini in separate topics.
+- Keep different bots in separate topics.
 - Do not reuse one topic when you replace a bot unless you also update the env binding and restart that instance.
 - If several bots share one group, prefer topic names that already show the engine, for example:
   - `linux144-codex`
@@ -313,7 +290,7 @@ Per instance:
 4. `/interrupt` stops an active turn.
 5. A follow-up message queues and resumes.
 6. A Telegram image or file is staged and then consumed on the next message.
-7. `/restart` restarts only that instance.
+7. Where supported, `/restart` restarts only that instance.
 
 Extra Codex checks:
 
@@ -323,9 +300,9 @@ Extra Codex checks:
 4. `/goal <objective>`, `/goal pause`, `/goal resume`, and `/goal clear` work.
 5. `/reconnect` refreshes the Codex session.
 
-Extra Gemini checks:
+Extra Claude Code and Gemini checks:
 
-1. Gemini topic responds only through the Gemini bot.
+1. Queue a follow-up during the first turn. Restart the bridge after both replies and confirm that a third prompt can use the first turn's context.
 2. Codex-only commands are hidden from slash suggestions.
 3. Calling a Codex-only command manually returns a clear unsupported message.
 
