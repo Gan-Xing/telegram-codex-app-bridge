@@ -217,6 +217,25 @@ function seedBinding(store: BridgeStore, tempDir: string): ThreadBinding {
   return store.getBinding('chat-1')!;
 }
 
+test('thread attachments are scoped to a profile and forgotten on its disconnect only', async () => {
+  await withService(async (service, store, app, _sent, tempDir) => {
+    const scope = 'chat-1';
+    const attach = async (profile: string) => {
+      store.setActiveProviderProfile(scope, profile);
+      await service.ensureThreadReady(scope, seedBinding(store, tempDir));
+    };
+    await attach('openai-native');
+    await attach('other');
+    await attach('other');
+    assert.equal(app.resumeCalls, 2);
+    service.detachProfile('openai-native');
+    await attach('other');
+    assert.equal(app.resumeCalls, 2);
+    await attach('openai-native');
+    assert.equal(app.resumeCalls, 3);
+  });
+});
+
 test('ensureThreadReady retries the same thread when resume fails transiently', async () => {
   await withService(async (service, store, app, sentMessages, tempDir) => {
     const binding = seedBinding(store, tempDir);

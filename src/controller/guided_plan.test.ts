@@ -166,7 +166,7 @@ test('plan confirmation callback starts an execution turn on the same session', 
     store.setChatCollaborationMode('chat-1', 'plan');
     store.setBinding('chat-1', 'thread-1', '/tmp/demo');
     store.savePlanSession(makePlanSession());
-    composition.attachedThreads.add('thread-1');
+    composition.attachedThreads.add(store.getActiveProviderProfile('chat-1'), 'thread-1');
 
     await composition.guidedPlans.handlePlanSessionCallback(makeCallbackEvent(), 'session-1', 'confirm', 'en');
 
@@ -190,7 +190,7 @@ test('plan confirmation callback can execute from a visible plan card without a 
       ...makePlanSession(),
       latestPlanVersion: null,
     });
-    composition.attachedThreads.add('thread-1');
+    composition.attachedThreads.add(store.getActiveProviderProfile('chat-1'), 'thread-1');
 
     await composition.guidedPlans.handlePlanSessionCallback(makeCallbackEvent(), 'session-1', 'confirm', 'en');
 

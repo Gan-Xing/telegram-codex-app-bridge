@@ -195,7 +195,7 @@ function makePhotoAttachment(id: string): TelegramInboundAttachment {
 
 function seedBinding(composition: ReturnType<typeof createBridgeComposition>, store: BridgeStore, cwd: string): void {
   store.setBinding('chat-1', 'thread-1', cwd);
-  composition.attachedThreads.add('thread-1');
+  composition.attachedThreads.add(store.getActiveProviderProfile('chat-1'), 'thread-1');
   store.setChatSettings('chat-1', 'gpt-5', 'medium', 'en');
 }
 

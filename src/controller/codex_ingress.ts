@@ -49,6 +49,7 @@ export class CodexIngressRouter {
         if (!profileId) {
           return;
         }
+        this.host.sessions.detachProfile(profileId);
         const abandoned = await this.host.turnLifecycle.abandonTurnsByProfile(profileId);
         if (abandoned > 0) {
           this.host.logger.warn('codex.profile_turns_abandoned', { profileId, count: abandoned });
@@ -63,7 +64,8 @@ export class CodexIngressRouter {
         }
         const active = this.host.turns.findByThreadId(threadId);
         const scopeId = active?.scopeId ?? this.host.store.findChatIdByThreadId(threadId);
-        if (!scopeId) {
+        if (!scopeId || (params.profileId && (this.host.store.getActiveProviderProfile(scopeId) !== params.profileId
+          || this.host.store.getBinding(scopeId)?.threadId !== threadId))) {
           return;
         }
         this.host.sessions.handleSessionConfigured(scopeId, params);

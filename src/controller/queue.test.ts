@@ -232,7 +232,7 @@ async function waitFor(assertion: () => void, timeoutMs = 1500): Promise<void> {
 
 async function seedActiveTurn(composition: ReturnType<typeof createBridgeComposition>, store: BridgeStore, cwd: string): Promise<void> {
   store.setBinding('chat-1', 'thread-1', cwd);
-  composition.attachedThreads.add('thread-1');
+  composition.attachedThreads.add(store.getActiveProviderProfile('chat-1'), 'thread-1');
   await composition.turnExecution.startIncomingTurn(
     'chat-1',
     'chat-1',

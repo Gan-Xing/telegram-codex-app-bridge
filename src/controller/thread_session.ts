@@ -66,6 +66,10 @@ interface StartTurnOptions {
 export class ThreadSessionService {
   constructor(private readonly host: ThreadSessionHost) {}
 
+  detachProfile(profileId: string): void {
+    this.host.attachedThreads.clear(profileId);
+  }
+
   private get capabilities() {
     return resolveEngineCapabilities(this.host.app.capabilities);
   }
@@ -244,7 +248,7 @@ export class ThreadSessionService {
   }
 
   async ensureThreadReady(scopeId: string, binding: ThreadBinding): Promise<ThreadBinding> {
-    if (this.host.attachedThreads.has(binding.threadId)) {
+    if (this.host.attachedThreads.has(this.host.store.getActiveProviderProfile(scopeId), binding.threadId)) {
       return binding;
     }
     try {
@@ -370,7 +374,7 @@ export class ThreadSessionService {
     this.host.store.setBinding(scopeId, normalized.threadId, normalized.cwd);
     this.host.store.setChatSettings(scopeId, model, effort, undefined, modelVariant);
     this.host.store.setChatServiceTier(scopeId, serviceTier);
-    this.host.attachedThreads.add(normalized.threadId);
+    this.host.attachedThreads.add(this.host.store.getActiveProviderProfile(scopeId), normalized.threadId);
     this.host.updateStatus();
     return normalized;
   }

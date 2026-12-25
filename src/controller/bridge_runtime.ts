@@ -69,18 +69,21 @@ export class ScopeLockRegistry {
 }
 
 export class ThreadAttachmentRegistry {
-  private readonly attachedThreads = new Set<string>();
+  private readonly byProfile = new Map<string, Set<string>>();
 
-  has(threadId: string): boolean {
-    return this.attachedThreads.has(threadId);
+  has(profileId: string, threadId: string): boolean {
+    return this.byProfile.get(profileId)?.has(threadId) ?? false;
   }
 
-  add(threadId: string): void {
-    this.attachedThreads.add(threadId);
+  add(profileId: string, threadId: string): void {
+    const threads = this.byProfile.get(profileId) ?? new Set<string>();
+    threads.add(threadId);
+    this.byProfile.set(profileId, threads);
   }
 
-  clear(): void {
-    this.attachedThreads.clear();
+  clear(profileId?: string): void {
+    if (profileId === undefined) this.byProfile.clear();
+    else this.byProfile.delete(profileId);
   }
 }
 

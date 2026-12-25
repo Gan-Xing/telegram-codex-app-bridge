@@ -119,6 +119,69 @@ test('CodexAppClient serializes concurrent start requests for one profile runtim
   assert.equal(startServerCalls, 1);
 });
 
+test('Codex transport drops late messages and close events from a replaced socket', async (t) => {
+  const client = new CodexAppClient('codex', '', false, new Logger('error', path.join(os.tmpdir(), 'codex-transport.log'))) as any;
+  const sockets: FakeSocket[] = [];
+  class FakeSocket extends EventTarget {
+    static OPEN = 1;
+    readyState = 1;
+    constructor() {
+      super();
+      sockets.push(this);
+      queueMicrotask(() => this.dispatchEvent(new Event('open')));
+    }
+    close() {}
+    send() {}
+  }
+  const original = globalThis.WebSocket;
+  globalThis.WebSocket = FakeSocket as any;
+  t.after(async () => { globalThis.WebSocket = original; await client.stop(); });
+  let notifications = 0;
+  let disconnects = 0;
+  client.on('notification', () => notifications++);
+  client.on('disconnected', () => disconnects++);
+  await client.connectWebSocket('ws://localhost', client.connectionGeneration);
+  assert.equal(client.isConnected(), false);
+  await client.stop();
+  await client.connectWebSocket('ws://localhost', client.connectionGeneration);
+  client.connected = true;
+  const late = new MessageEvent('message', { data: JSON.stringify({ method: 'turn/started' }) });
+  sockets[0]!.dispatchEvent(late);
+  sockets[0]!.dispatchEvent(new Event('close'));
+  assert.equal(notifications, 0);
+  assert.equal(disconnects, 0);
+  assert.equal(client.socket, sockets[1]);
+  sockets[1]!.dispatchEvent(late);
+  assert.equal(notifications, 1);
+  const pending = client.sendRequest('thread/read', {}, 1000);
+  sockets[1]!.dispatchEvent(new Event('close'));
+  await assert.rejects(pending, /disconnected/);
+  assert.equal(client.pending.size, 0);
+  assert.equal(disconnects, 1);
+});
+
+test('Codex transport releases timed-out requests and does not publish readiness before initialization', async () => {
+  const client = new CodexAppClient('codex', '', false, new Logger('error', path.join(os.tmpdir(), 'codex-rpc.log'))) as any;
+  const sent: any[] = [];
+  client.send = (message: unknown) => sent.push(message);
+  client.readAccountIdentity = client.readAccountRateLimits = async () => null;
+  let agent: string | null = null;
+  client.on('connected', () => { agent = client.getUserAgent(); });
+  const handshake = client.initialize(client.connectionGeneration);
+  assert.equal(client.isConnected(), false);
+  client.handleMessage(JSON.stringify({ id: sent[0].id, result: { userAgent: 'test/1' } }));
+  await handshake;
+  assert.equal(agent, 'test/1');
+  assert.equal(sent[1].method, 'initialized');
+  await assert.rejects(client.sendRequest('test/slow', {}, 5), /timed out: test\/slow/);
+  assert.equal(client.pending.size, 0);
+  client.handleMessage(JSON.stringify({ id: sent[2].id, result: 'late result' }));
+  client.send = () => { throw new Error('closed socket'); };
+  await assert.rejects(client.sendRequest('test/closed', {}, 1000), /closed socket/);
+  assert.equal(client.pending.size, 0);
+  await client.stop();
+});
+
 test('CodexAppClient sends an explicit default collaboration mode payload', async () => {
   const client = new CodexAppClient(
     'codex',

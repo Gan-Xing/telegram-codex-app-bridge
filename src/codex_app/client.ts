@@ -78,7 +78,8 @@ export class CodexAppClient extends EventEmitter {
   private desiredRunning = false;
   private startPromise: Promise<void> | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
-  private port: number | null = null;
+  private connectionGeneration = 0;
+  private reconnectDelayMs = 1500;
   private connected = false;
   private userAgent: string | null = null;
   private accountIdentity: AccountIdentitySnapshot | null = null;
@@ -127,6 +128,10 @@ export class CodexAppClient extends EventEmitter {
       await this.startPromise;
       return;
     }
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     const startTask = this.startServer().finally(() => {
       if (this.startPromise === startTask) {
         this.startPromise = null;
@@ -138,16 +143,12 @@ export class CodexAppClient extends EventEmitter {
 
   async stop(): Promise<void> {
     this.desiredRunning = false;
+    this.startPromise = null;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    this.socket?.close();
-    this.child?.kill('SIGTERM');
-    this.rejectPending(new Error('Codex app bridge stopped'));
-    this.socket = null;
-    this.child = null;
-    this.connected = false;
+    this.closeConnection(new Error('Codex app bridge stopped'));
   }
 
   async listThreads(options: ListThreadsOptions): Promise<AppThread[]> {
@@ -351,24 +352,17 @@ export class CodexAppClient extends EventEmitter {
   }
 
   private async startServer(): Promise<void> {
-    if (this.child && this.child.exitCode === null) {
-      this.logger.warn('codex.app-server.stale_child_replaced');
-      this.child.kill('SIGTERM');
-      this.child = null;
-    }
-    if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-      this.socket.close();
-    }
-    this.socket = null;
-    this.connected = false;
+    const generation = ++this.connectionGeneration;
     if (this.autolaunch && this.launchCommand.trim()) {
       const launcher = spawn(this.launchCommand, { shell: true, detached: true, stdio: 'ignore' });
       launcher.unref();
     } else if (this.autolaunch) {
       this.logger.warn('codex.desktop_autolaunch_skipped', { reason: 'no launch command configured' });
     }
-    this.port = await reservePort();
-    const child = spawnCommand(this.codexCliBin, ['app-server', '--listen', `ws://127.0.0.1:${this.port}`], {
+    const port = await reservePort();
+    if (generation !== this.connectionGeneration) throw new Error('Codex startup cancelled');
+    const url = `ws://127.0.0.1:${port}`;
+    const child = spawnCommand(this.codexCliBin, ['app-server', '--listen', url], {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     this.child = child;
@@ -378,41 +372,63 @@ export class CodexAppClient extends EventEmitter {
     child.stdout?.on('data', chunk => {
       this.logger.debug('codex.app-server.stdout', chunk.toString().trim());
     });
-    child.on('exit', (code, signal) => {
-      this.child = null;
+    child.once('error', (error) => {
+      if (this.child !== child) return;
+      this.handleDisconnect({ error: error.message, source: 'process-error' });
+    });
+    child.once('exit', (code, signal) => {
+      if (this.child !== child) return;
       this.handleDisconnect({ code, signal, source: 'process-exit' });
     });
-    await this.connectWebSocket();
-    await this.initialize();
+    try {
+      await this.connectWebSocket(url, generation);
+      if (generation !== this.connectionGeneration) throw new Error('Codex startup cancelled');
+      await this.initialize(generation);
+    } catch (error) {
+      if (generation === this.connectionGeneration) this.closeConnection(new Error('Codex startup failed'));
+      throw error;
+    }
   }
 
-  private async connectWebSocket(): Promise<void> {
-    const url = `ws://127.0.0.1:${this.port}`;
+  private async connectWebSocket(url: string, generation: number): Promise<void> {
     const started = Date.now();
     while (Date.now() - started < 10_000) {
+      if (generation !== this.connectionGeneration) throw new Error('Codex process stopped during startup');
       try {
         await new Promise<void>((resolve, reject) => {
           const ws = new WebSocket(url);
-          const onError = (event: Event) => {
+          const onError = () => {
+            clearTimeout(timer);
+            ws.removeEventListener('open', onOpen);
+            ws.removeEventListener('error', onError);
             ws.close();
-            reject(new Error(`WebSocket connect failed: ${String(event.type)}`));
+            reject(new Error('WebSocket connect failed'));
           };
-          ws.addEventListener('open', () => {
+          const onOpen = () => {
+            clearTimeout(timer);
+            ws.removeEventListener('error', onError);
+            if (generation !== this.connectionGeneration) {
+              onError();
+              return;
+            }
             this.socket = ws;
-            this.connected = true;
-            ws.addEventListener('message', message => this.handleMessage(String(message.data)));
+            ws.addEventListener('message', message => {
+              if (this.socket === ws) this.handleMessage(String(message.data));
+            });
             ws.addEventListener('close', () => {
-              this.socket = null;
+              if (this.socket !== ws) return;
               this.handleDisconnect({ code: 'ws-close', source: 'websocket-close' });
             });
             ws.addEventListener('error', err => {
+              if (this.socket !== ws) return;
               this.logger.warn('codex.ws.error', String((err as ErrorEvent).message ?? 'unknown'));
             });
             resolve();
-          }, { once: true });
+          };
+          const timer = setTimeout(onError, 1500);
+          ws.addEventListener('open', onOpen, { once: true });
           ws.addEventListener('error', onError, { once: true });
         });
-        this.emit('connected');
         return;
       } catch {
         await sleep(250);
@@ -421,8 +437,8 @@ export class CodexAppClient extends EventEmitter {
     throw new Error(`Timed out connecting to ${url}`);
   }
 
-  private async initialize(): Promise<void> {
-    const result = await this.request('initialize', {
+  private async initialize(generation: number): Promise<void> {
+    const result = await this.sendRequest('initialize', {
       clientInfo: {
         name: 'telegram-codex-app-bridge',
         title: 'Telegram Codex App Bridge',
@@ -437,9 +453,13 @@ export class CodexAppClient extends EventEmitter {
           'codex/event/exec_command_output_delta',
         ]
       }
-    });
+    }, 10_000);
+    if (generation !== this.connectionGeneration) throw new Error('Codex startup cancelled');
     this.userAgent = (result as any).userAgent ?? null;
     this.send({ jsonrpc: '2.0', method: 'initialized' });
+    this.connected = true;
+    this.reconnectDelayMs = 1500;
+    this.emit('connected');
     void this.readAccountIdentity().catch((error) => {
       this.logger.warn('codex.account_identity_read_failed', { error: String(error) });
     });
@@ -462,10 +482,27 @@ export class CodexAppClient extends EventEmitter {
     if (!this.socket || !this.connected) {
       await this.start();
     }
+    return this.sendRequest(method, params, 60_000);
+  }
+
+  private sendRequest(method: string, params: unknown, timeoutMs: number): Promise<unknown> {
     const id = String(++this.requestId);
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.send({ jsonrpc: '2.0', id, method, params });
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`Codex request timed out: ${method}`));
+      }, timeoutMs);
+      this.pending.set(id, {
+        resolve: value => { clearTimeout(timer); resolve(value); },
+        reject: error => { clearTimeout(timer); reject(error); },
+      });
+      try {
+        this.send({ jsonrpc: '2.0', id, method, params });
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(error);
+      }
     });
   }
 
@@ -485,12 +522,13 @@ export class CodexAppClient extends EventEmitter {
       return;
     }
 
+    if (!message || typeof message !== 'object') return;
     if ('id' in message && !('method' in message)) {
       const pending = this.pending.get(String(message.id));
       if (!pending) return;
       this.pending.delete(String(message.id));
       if (message.error) {
-        pending.reject(new Error(message.error.message || 'JSON-RPC error'));
+        pending.reject(Object.assign(new Error(message.error.message || 'JSON-RPC error'), { code: message.error.code }));
       } else {
         pending.resolve((message as JsonRpcResponse).result);
       }
@@ -511,13 +549,24 @@ export class CodexAppClient extends EventEmitter {
     }
   }
 
-  private handleDisconnect(meta: Record<string, unknown>): void {
-    if (this.connected) {
-      this.connected = false;
-    }
+  private closeConnection(error: Error): void {
+    this.connectionGeneration += 1;
+    const { child, socket } = this;
+    this.child = null;
+    this.socket = null;
+    this.connected = false;
+    this.userAgent = null;
     this.accountIdentity = null;
     this.accountRateLimits = null;
-    this.rejectPending(new Error(`codex app-server disconnected: ${JSON.stringify(meta)}`));
+    this.rejectPending(error);
+    socket?.close();
+    if (child && child.exitCode === null && !child.killed) child.kill('SIGTERM');
+  }
+
+  private handleDisconnect(meta: Record<string, unknown>): void {
+    const wasReady = this.connected;
+    this.closeConnection(new Error(`codex app-server disconnected: ${JSON.stringify(meta)}`));
+    if (!wasReady) return;
     this.emit('disconnected', meta);
     if (this.desiredRunning) {
       this.scheduleReconnect();
@@ -533,6 +582,8 @@ export class CodexAppClient extends EventEmitter {
 
   private scheduleReconnect(): void {
     if (this.reconnectTimer || !this.desiredRunning) return;
+    const delay = this.reconnectDelayMs;
+    this.reconnectDelayMs = Math.min(delay * 2, 30_000);
     this.reconnectTimer = setTimeout(async () => {
       this.reconnectTimer = null;
       try {
@@ -541,7 +592,7 @@ export class CodexAppClient extends EventEmitter {
         this.logger.error('codex.reconnect_failed', { error: String(error) });
         this.scheduleReconnect();
       }
-    }, 1500);
+    }, delay);
   }
 }
 

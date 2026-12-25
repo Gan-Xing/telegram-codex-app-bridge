@@ -237,7 +237,7 @@ test('/review routes to native review/start with the default uncommitted-changes
   await withComposition(async (composition, store, _bot, app, tempDir) => {
     store.setChatSettings('chat-1', 'gpt-5.4', 'medium', 'en');
     store.setBinding('chat-1', 'thread-1', tempDir);
-    composition.attachedThreads.add('thread-1');
+    composition.attachedThreads.add(store.getActiveProviderProfile('chat-1'), 'thread-1');
 
     await composition.telegramRouter.handleText(makeTextEvent('/review'));
 
@@ -255,7 +255,7 @@ test('/review base main detached starts a detached native review thread and rebi
   await withComposition(async (composition, store, _bot, app, tempDir) => {
     store.setChatSettings('chat-1', 'gpt-5.4', 'medium', 'en');
     store.setBinding('chat-1', 'thread-1', tempDir);
-    composition.attachedThreads.add('thread-1');
+    composition.attachedThreads.add(store.getActiveProviderProfile('chat-1'), 'thread-1');
 
     await composition.telegramRouter.handleText(makeTextEvent('/review base main detached'));
 
