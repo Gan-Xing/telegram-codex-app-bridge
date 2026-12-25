@@ -168,10 +168,29 @@ export class CodexAppClient extends EventEmitter {
     return thread ? mapThread(thread) : null;
   }
 
-  async readThreadWithTurns(threadId: string): Promise<AppThreadWithTurns | null> {
+  async readThreadWithTurns(threadId: string, limit?: number): Promise<AppThreadWithTurns | null> {
+    if (limit !== undefined) {
+      const thread = await this.readThread(threadId, false);
+      if (!thread) return null;
+      try {
+        const page = await this.request('thread/turns/list', {
+          threadId, sortDirection: 'desc', limit, itemsView: 'summary', deferImages: true,
+        }) as { data: unknown[] };
+        if (!Array.isArray(page?.data)) throw new Error('Invalid thread/turns/list response');
+        return { ...thread, turns: page.data.slice(0, limit).reverse().map(mapThreadTurn) };
+      } catch (error) {
+        // Only legacy servers without pagination should load the full thread.
+        if ((error as { code?: number })?.code !== -32601
+          && !/method.*not found|unknown method|unknown variant .thread\/turns\/list/i.test(String(error))) throw error;
+      }
+    }
     const result = await this.request('thread/read', { threadId, includeTurns: true });
     const thread = (result as any).thread;
-    return thread ? mapThreadWithTurns(thread) : null;
+    if (!thread) return null;
+    if (limit !== undefined && Array.isArray(thread.turns)) {
+      return mapThreadWithTurns({ ...thread, turns: thread.turns.slice(-limit) });
+    }
+    return mapThreadWithTurns(thread);
   }
 
   async renameThread(threadId: string, name: string): Promise<void> {

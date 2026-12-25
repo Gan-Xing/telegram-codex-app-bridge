@@ -167,7 +167,7 @@ export interface EngineProvider {
 
   listThreads(options: ListThreadsOptions): Promise<AppThread[]>;
   readThread(threadId: string, includeTurns?: boolean, scopeId?: string | null): Promise<AppThread | null>;
-  readThreadWithTurns(threadId: string, scopeId?: string | null): Promise<AppThreadWithTurns | null>;
+  readThreadWithTurns(threadId: string, scopeId?: string | null, limit?: number): Promise<AppThreadWithTurns | null>;
   renameThread(threadId: string, name: string, scopeId?: string | null): Promise<void>;
   archiveThread(threadId: string, scopeId?: string | null): Promise<void>;
   unarchiveThread(threadId: string, scopeId?: string | null): Promise<void>;

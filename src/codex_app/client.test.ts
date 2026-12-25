@@ -220,6 +220,31 @@ test('CodexAppClient sends an explicit default collaboration mode payload', asyn
   });
 });
 
+test('history previews request the newest summaries in chronological order with a legacy fallback', async () => {
+  const client = new CodexAppClient('codex', '', false, new Logger('error', path.join(os.tmpdir(), 'codex-history.log'))) as any;
+  const calls: unknown[] = [];
+  let failure: Error | null = null;
+  client.request = async (method: string, params: any) => {
+    calls.push([method, params]);
+    if (method === 'thread/read') {
+      return { thread: { id: params.threadId, turns: params.includeTurns ? [{ id: 'a' }, { id: 'b' }, { id: 'c' }] : [] } };
+    }
+    if (failure) throw failure;
+    return { data: [{ id: 'c' }, { id: 'b' }], nextCursor: 'older' };
+  };
+  const preview = () => client.readThreadWithTurns('thread-1', 2);
+  assert.deepEqual((await preview()).turns.map((turn: any) => turn.id), ['b', 'c']);
+  assert.deepEqual(calls, [
+    ['thread/read', { threadId: 'thread-1', includeTurns: false }],
+    ['thread/turns/list', { threadId: 'thread-1', sortDirection: 'desc', limit: 2, itemsView: 'summary', deferImages: true }],
+  ]);
+  failure = new Error('Method not found');
+  assert.deepEqual((await preview()).turns.map((turn: any) => turn.id), ['b', 'c']);
+  failure = new Error('Permission denied');
+  await assert.rejects(preview(), /Permission denied/);
+  assert.equal((await client.readThreadWithTurns('thread-1')).turns.length, 3);
+});
+
 test('CodexAppClient sends native review/start payloads unchanged', async () => {
   const client = new CodexAppClient(
     'codex',

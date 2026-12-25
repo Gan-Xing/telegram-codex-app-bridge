@@ -353,7 +353,7 @@ export class ThreadPanelCoordinator {
 
   async renderThreadHistoryPreview(scopeId: string, threadId: string, locale: AppLocale): Promise<void> {
     try {
-      const thread = await this.host.app.readThreadWithTurns(threadId, scopeId);
+      const thread = await this.host.app.readThreadWithTurns(threadId, scopeId, THREAD_HISTORY_PREVIEW_TURN_LIMIT);
       if (!thread) {
         return;
       }

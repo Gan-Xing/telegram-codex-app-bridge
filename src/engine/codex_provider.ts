@@ -138,9 +138,9 @@ export class CodexEngineProvider extends EventEmitter implements EngineProvider 
     return client.readThread(threadId, includeTurns);
   }
 
-  async readThreadWithTurns(threadId: string, scopeId?: string | null): Promise<AppThreadWithTurns | null> {
+  async readThreadWithTurns(threadId: string, scopeId?: string | null, limit?: number): Promise<AppThreadWithTurns | null> {
     const client = await this.ensureProfileClient(this.resolveProfileId(scopeId));
-    return client.readThreadWithTurns(threadId);
+    return client.readThreadWithTurns(threadId, limit);
   }
 
   async renameThread(threadId: string, name: string, scopeId?: string | null): Promise<void> {
