@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 
@@ -17,8 +18,13 @@ export class LockHeldError extends Error {
 interface LockInfo {
   pid: number | null;
   bootId: string | null;
-  mtimeMs: number | null;
+  mtimeMs: number;
 }
+
+// os.uptime() can have whole-second resolution. Small clock corrections
+// or rounding between two launches must not be treated as a reboot.
+const BOOT_TIME_TOLERANCE_MS = 60_000;
+const ESTIMATED_BOOT_PREFIX = 'boot-time:';
 
 export function acquireProcessLock(lockPath: string): ProcessLock {
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
@@ -28,8 +34,13 @@ export function acquireProcessLock(lockPath: string): ProcessLock {
 function acquireProcessLockInternal(lockPath: string, allowStaleRetry: boolean): ProcessLock {
   try {
     const fd = fs.openSync(lockPath, 'wx');
-    const bootId = readCurrentBootId();
-    fs.writeFileSync(fd, `${JSON.stringify({ pid: process.pid, bootId })}\n`, 'utf8');
+    try {
+      const bootId = readCurrentBootId();
+      fs.writeFileSync(fd, `${JSON.stringify({ pid: process.pid, bootId })}\n`, 'utf8');
+    } catch (error) {
+      releaseLock(fd, lockPath);
+      throw error;
+    }
     let released = false;
     return {
       release(): void {
@@ -37,41 +48,65 @@ function acquireProcessLockInternal(lockPath: string, allowStaleRetry: boolean):
           return;
         }
         released = true;
-        try {
-          fs.closeSync(fd);
-        } catch {
-          // Best effort: the descriptor may already be closed during shutdown.
-        }
-        try {
-          fs.rmSync(lockPath, { force: true });
-        } catch {
-          // Best effort: lock cleanup should not fail release.
-        }
+        releaseLock(fd, lockPath);
       },
     };
   } catch (error) {
     if (!isAlreadyExistsError(error)) {
       throw error;
     }
-    const lockInfo = readLockInfo(lockPath);
-    const pid = lockInfo.pid;
-    if (allowStaleRetry && isStaleLock(lockInfo)) {
-      fs.rmSync(lockPath, { force: true });
-      return acquireProcessLockInternal(lockPath, false);
+    let fd: number;
+    try {
+      fd = fs.openSync(lockPath, 'r');
+    } catch (readError) {
+      if (allowStaleRetry && (readError as NodeJS.ErrnoException).code === 'ENOENT') {
+        return acquireProcessLockInternal(lockPath, false);
+      }
+      throw new LockHeldError(lockPath, null);
     }
-    throw new LockHeldError(lockPath, pid);
+    try {
+      const lockInfo = readLockInfo(fd);
+      if (!allowStaleRetry || !isStaleLock(lockInfo)) {
+        throw new LockHeldError(lockPath, lockInfo.pid);
+      }
+      unlinkIfOwned(fd, lockPath);
+    } finally {
+      fs.closeSync(fd);
+    }
+    return acquireProcessLockInternal(lockPath, false);
   }
 }
 
-function readLockInfo(lockPath: string): LockInfo {
-  let mtimeMs: number | null = null;
+function unlinkIfOwned(fd: number, lockPath: string): void {
+  // Another process may have replaced a stale lock while we were checking it.
+  const held = fs.fstatSync(fd, { bigint: true });
+  const current = fs.lstatSync(lockPath, { bigint: true, throwIfNoEntry: false });
+  if (current && held.dev === current.dev && held.ino === current.ino) {
+    try {
+      fs.unlinkSync(lockPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+}
+
+function releaseLock(fd: number, lockPath: string): void {
   try {
-    mtimeMs = fs.statSync(lockPath).mtimeMs;
+    unlinkIfOwned(fd, lockPath);
   } catch {
-    // If stat fails, keep the read error path below responsible for the pid.
+    // Best effort: the lock may have already been removed during shutdown.
   }
   try {
-    const value = fs.readFileSync(lockPath, 'utf8').trim();
+    fs.closeSync(fd);
+  } catch {
+    // The descriptor may already be closed during shutdown.
+  }
+}
+
+function readLockInfo(fd: number): LockInfo {
+  const mtimeMs = fs.fstatSync(fd).mtimeMs;
+  try {
+    const value = fs.readFileSync(fd, 'utf8').trim();
     if (!value) {
       return { pid: null, bootId: null, mtimeMs };
     }
@@ -89,18 +124,30 @@ function readLockInfo(lockPath: string): LockInfo {
 }
 
 function isStaleLock(lockInfo: LockInfo): boolean {
+  if (lockInfo.pid !== null && !isProcessAlive(lockInfo.pid)) return true;
   const currentBootId = readCurrentBootId();
-  if (lockInfo.bootId !== null && currentBootId !== null && lockInfo.bootId !== currentBootId) {
-    return true;
+  if (lockInfo.bootId !== null && currentBootId !== null) {
+    if (lockInfo.bootId === currentBootId) return false;
+    if (!currentBootId.startsWith(ESTIMATED_BOOT_PREFIX)
+      || !lockInfo.bootId.startsWith(ESTIMATED_BOOT_PREFIX)) return true;
+    // For an estimated boot, require both an earlier boot and an old file.
+    // This also protects a live lock if the wall clock moved backwards.
+    const previous = Number(lockInfo.bootId.slice(ESTIMATED_BOOT_PREFIX.length));
+    const current = Number(currentBootId.slice(ESTIMATED_BOOT_PREFIX.length));
+    return previous > 0 && previous + BOOT_TIME_TOLERANCE_MS < current
+      && lockInfo.mtimeMs + BOOT_TIME_TOLERANCE_MS < current;
   }
-  const bootTimeMs = readSystemBootTimeMs();
-  if (lockInfo.bootId === null && lockInfo.mtimeMs !== null && bootTimeMs !== null && lockInfo.mtimeMs < bootTimeMs) {
-    return true;
-  }
-  return lockInfo.pid !== null && !isProcessAlive(lockInfo.pid);
+  // Legacy PID-only files have no boot identity. Linux btime is already
+  // rounded down; apply the safety margin only to uptime estimates.
+  const bootTimeMs = readBootTimeLowerBound();
+  return bootTimeMs !== null && lockInfo.mtimeMs < bootTimeMs;
 }
 
 function readCurrentBootId(): string | null {
+  if (process.platform !== 'linux') {
+    const bootTimeMs = estimateBootTimeMs();
+    return bootTimeMs === null ? null : ESTIMATED_BOOT_PREFIX + bootTimeMs;
+  }
   try {
     const bootId = fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
     return bootId || null;
@@ -109,11 +156,24 @@ function readCurrentBootId(): string | null {
   }
 }
 
-function readSystemBootTimeMs(): number | null {
+function readBootTimeLowerBound(): number | null {
+  if (process.platform === 'linux') {
+    try {
+      const stat = fs.readFileSync('/proc/stat', 'utf8');
+      const match = /^btime\s+(\d+)$/m.exec(stat);
+      if (match?.[1]) return Number.parseInt(match[1], 10) * 1000;
+    } catch {
+      // Containers without procfs use the same fallback as macOS and Windows.
+    }
+  }
+  const estimated = estimateBootTimeMs();
+  return estimated === null ? null : estimated - BOOT_TIME_TOLERANCE_MS;
+}
+
+function estimateBootTimeMs(): number | null {
   try {
-    const stat = fs.readFileSync('/proc/stat', 'utf8');
-    const match = /^btime\s+(\d+)$/m.exec(stat);
-    return match?.[1] ? Number.parseInt(match[1], 10) * 1000 : null;
+    const uptime = os.uptime();
+    return Number.isFinite(uptime) && uptime > 0 ? Date.now() - Math.round(uptime * 1000) : null;
   } catch {
     return null;
   }
@@ -127,7 +187,8 @@ function isProcessAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (error: any) {
-    return error?.code === 'EPERM';
+    // Only a definite "no such process" proves the holder is gone.
+    return error?.code !== 'ESRCH';
   }
 }
 
